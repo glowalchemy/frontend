@@ -32,6 +32,7 @@ import { useContentSettings } from '../../context/ContentSettingsContext';
 import CartDrawer from '../CartPanel/CartDrawer';
 import NotificationBell from './NotificationBell';
 import { getBrandDisplayName, getBrandTagline } from '../../config/brand';
+import { SEO_SITE } from '../../config/seo';
 
 const StyledBadge = styled(Badge)(({ theme }) => ({
   "& .MuiBadge-badge": {
@@ -223,10 +224,10 @@ const Header = forwardRef(({ hidden = false, elevated = false }, ref) => {
 
             <div className="mt-4 border-t border-brand-line px-5 py-5">
               <a
-                href="tel:+917359230538"
+                href={SEO_SITE.contact.phoneHref}
                 className="flex items-center justify-center gap-2 rounded-full bg-brand-primary px-4 py-3 text-[12px] font-medium uppercase tracking-[0.14em] text-brand-ivory"
               >
-                <FiPhone /> Call +91 73592 30538
+                <FiPhone /> Call {SEO_SITE.contact.phoneDisplay}
               </a>
               <div className="mt-3 flex justify-center gap-4 text-[12px] text-brand-muted">
                 <Link to="/help-center" onClick={toggleMobileMenu} className="hover:text-brand-primary">

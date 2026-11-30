@@ -19,7 +19,7 @@ import BannerImage from '../BannerImage';
 //    trigger a bulk download of every banner.
 //  - The active slide is `eager` + `fetchpriority=high` (the LCP image); its
 //    neighbours are lazy and low priority.
-const HERO_RATIO_CLASS = 'aspect-[16/9] sm:aspect-[16/6]';
+const HERO_RATIO_CLASS = 'aspect-[8/3]';
 const HERO_SIZES = '(min-width: 1280px) 1280px, 100vw';
 const NEIGHBOURS = 1;
 

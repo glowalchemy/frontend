@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { FaArrowLeft } from 'react-icons/fa';
+import { SEO_SITE } from '../config/seo';
 
 const PrivacyPolicy = () => {
     return (
@@ -91,7 +92,7 @@ const PrivacyPolicy = () => {
                         </p>
                         <ul className="list-disc list-inside text-brand-muted mb-4">
                             <li>Email: glowalchemy67@gmail.com</li>
-                            <li>Phone: +91 73592 30538</li>
+                            <li>Phone: {SEO_SITE.contact.phoneDisplay}</li>
                             <li>
                                 Address: Sarthana, Varachha, Surat, Gujarat
                             </li>

@@ -21,7 +21,11 @@ export const SEO_SITE = {
   // Only contact details already published on the Contact page are used.
   contact: {
     email: 'glowalchemy67@gmail.com',
-    telephone: '+91 73592 30538',
+    // E.164-style value for tel: links and schema.org telephone.
+    telephone: '+917567600683',
+    // Human-readable display form.
+    phoneDisplay: '+91 75676 00683',
+    phoneHref: 'tel:+917567600683',
     address: {
       '@type': 'PostalAddress',
       addressLocality: 'Surat',
@@ -29,6 +33,15 @@ export const SEO_SITE = {
       addressCountry: 'IN',
     },
   },
+  // Official social profiles — single source for footer icons and
+  // Organization schema sameAs.
+  social: [
+    { name: 'Facebook', url: 'https://www.facebook.com/profile.php?id=61597106609390' },
+    { name: 'Instagram', url: 'https://www.instagram.com/glowalchemycare/' },
+    { name: 'Pinterest', url: 'https://in.pinterest.com/chemycare/' },
+    { name: 'YouTube', url: 'https://www.youtube.com/@glowalchemycare' },
+    { name: 'Threads', url: 'https://www.threads.com/@glowalchemycare' },
+  ],
 };
 
 const HOME = {
@@ -223,6 +236,7 @@ export const organizationJsonLd = () => ({
   email: SEO_SITE.contact.email,
   telephone: SEO_SITE.contact.telephone,
   address: SEO_SITE.contact.address,
+  sameAs: SEO_SITE.social.map((s) => s.url),
 });
 
 export const websiteJsonLd = () => ({

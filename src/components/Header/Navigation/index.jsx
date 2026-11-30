@@ -2,6 +2,7 @@
 import React from 'react';
 import Button from '@mui/material/Button';
 import { NavLink } from 'react-router-dom';
+import { SEO_SITE } from '../../../config/seo';
 import './style.css';
 
 const Navigation = () => {
@@ -115,7 +116,7 @@ const Navigation = () => {
           {/* Right: CALL NOW Button */}
           <div className='col_3 flex-shrink-0 flex items-center gap-2 sm:gap-4'>
             <a
-              href="tel:+917359230538"
+              href={SEO_SITE.contact.phoneHref}
               className="bg-glowalchemy-terracotta text-white px-4 py-2 rounded-lg font-semibold hover:bg-glowalchemy-charcoal transition-colors text-xs sm:text-sm whitespace-nowrap"
             >
               CALL NOW

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FaArrowLeft, FaPhone, FaEnvelope, FaMapMarkerAlt, FaClock } from 'react-icons/fa';
+import { SEO_SITE } from '../config/seo';
 
 const ContactUs = () => {
     const [formData, setFormData] = useState({
@@ -69,7 +70,9 @@ const ContactUs = () => {
                                     <FaPhone className="h-5 w-5 text-brand-primary mt-1" />
                                     <div>
                                         <h3 className="font-medium text-brand-ink">Phone</h3>
-                                        <p className="text-brand-muted">+91 73592 30538</p>
+                                        <a href={SEO_SITE.contact.phoneHref} className="text-brand-muted hover:text-brand-primary">
+                                            {SEO_SITE.contact.phoneDisplay}
+                                        </a>
                                         <p className="text-sm text-brand-muted">Mon-Sat, 9 AM - 6 PM IST</p>
                                     </div>
                                 </div>
@@ -194,7 +197,7 @@ const ContactUs = () => {
                                             value={formData.phone}
                                             onChange={handleChange}
                                             className="w-full px-3 py-2 border border-brand-line rounded-md focus:outline-none focus:ring-2 focus:ring-brand-primary"
-                                            placeholder="+91 73592 30538"
+                                            placeholder={SEO_SITE.contact.phoneDisplay}
                                         />
                                     </div>
 

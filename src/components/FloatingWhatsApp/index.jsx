@@ -1,7 +1,9 @@
 import React from 'react';
 import { FaWhatsapp } from 'react-icons/fa';
+import { SEO_SITE } from '../../config/seo';
 
-const WHATSAPP_NUMBER = '917359230538';
+// wa.me requires digits only — derived from the centralized official number.
+const WHATSAPP_NUMBER = SEO_SITE.contact.telephone.replace(/\D/g, '');
 const MESSAGE = encodeURIComponent('Hi GlowAlchemy! I would like to know more about your products.');
 
 const FloatingWhatsApp = () => (

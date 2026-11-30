@@ -1,15 +1,20 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { FaFacebookF, FaTwitter, FaInstagram, FaLinkedinIn } from 'react-icons/fa';
+import { FaFacebookF, FaInstagram, FaPinterest, FaYoutube } from 'react-icons/fa';
+import { FaThreads } from 'react-icons/fa6';
 import { FiMail, FiPhone, FiMapPin, FiShield } from 'react-icons/fi';
 import { getBrandDisplayName, getBrandTagline } from '../../config/brand';
+import { SEO_SITE } from '../../config/seo';
 
-const SOCIALS = [
-  { href: 'https://facebook.com', label: 'Facebook', Icon: FaFacebookF },
-  { href: 'https://instagram.com', label: 'Instagram', Icon: FaInstagram },
-  { href: 'https://twitter.com', label: 'Twitter', Icon: FaTwitter },
-  { href: 'https://linkedin.com', label: 'LinkedIn', Icon: FaLinkedinIn },
-];
+const SOCIAL_ICONS = {
+  Facebook: FaFacebookF,
+  Instagram: FaInstagram,
+  Pinterest: FaPinterest,
+  YouTube: FaYoutube,
+  Threads: FaThreads,
+};
+
+const SOCIALS = SEO_SITE.social.map((s) => ({ ...s, Icon: SOCIAL_ICONS[s.name] }));
 
 const PAYMENT_METHODS = ['Visa', 'Mastercard', 'UPI', 'Net Banking', 'Cash on Delivery'];
 
@@ -63,16 +68,17 @@ const Footer = () => {
             </p>
 
             <div className="mt-5 flex items-center gap-2">
-              {SOCIALS.map(({ href, label, Icon }) => (
+              {SOCIALS.map(({ url, name, Icon }) => (
                 <a
-                  key={label}
-                  href={href}
+                  key={name}
+                  href={url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  aria-label={label}
+                  aria-label={`${name} — ${getBrandDisplayName()}`}
+                  title={name}
                   className="flex h-9 w-9 items-center justify-center rounded-full border border-brand-ivory/20 text-brand-ivory/75 transition-colors hover:border-brand-accent hover:bg-brand-accent hover:text-brand-ink"
                 >
-                  <Icon className="text-[13px]" />
+                  <Icon className="text-[13px]" aria-hidden="true" />
                 </a>
               ))}
             </div>
@@ -133,8 +139,8 @@ const Footer = () => {
             </p>
 
             <div className="mt-5 space-y-2 text-[12px] text-brand-ivory/75">
-              <a href="tel:+917359230538" className="flex items-center gap-2 hover:text-brand-ivory">
-                <FiPhone className="text-[13px] text-brand-accent" /> +91 73592 30538
+              <a href={SEO_SITE.contact.phoneHref} className="flex items-center gap-2 hover:text-brand-ivory">
+                <FiPhone className="text-[13px] text-brand-accent" /> {SEO_SITE.contact.phoneDisplay}
               </a>
               <a href="mailto:glowalchemy67@gmail.com" className="flex items-center gap-2 hover:text-brand-ivory">
                 <FiMail className="text-[13px] text-brand-accent" /> glowalchemy67@gmail.com
