@@ -99,6 +99,54 @@ const CheckoutPage = () => {
         paymentMethod: 'phonepe',
     });
 
+    // Pincode serviceability check (Shiprocket-backed, server-side).
+    const [pincodeCheck, setPincodeCheck] = useState({ status: 'idle', serviceable: null, message: '', etaDays: null, codAvailable: null });
+
+    const effectivePincode = useMemo(() => {
+        if (isAddingNew) return String(formData.postalCode || '').trim();
+        const selected = savedAddresses.find((a) => a.id === selectedAddressId);
+        return String(selected?.postalCode || '').trim();
+    }, [isAddingNew, formData.postalCode, savedAddresses, selectedAddressId]);
+
+    const checkItemsPayload = useMemo(() => normalizedItems.map((it) => {
+        const p = it?.product || {};
+        const productId = p?._id || it?.productId || it?.product || it?._id;
+        return productId ? { productId: String(productId), quantity: Number(it?.quantity ?? 1) || 1 } : null;
+    }).filter(Boolean), [normalizedItems]);
+
+    useEffect(() => {
+        const pincode = String(effectivePincode || '').replace(/\D/g, '');
+        if (pincode.length !== 6) {
+            setPincodeCheck({ status: 'idle', serviceable: null, message: '', etaDays: null, codAvailable: null });
+            return undefined;
+        }
+        let cancelled = false;
+        setPincodeCheck((prev) => ({ ...prev, status: 'checking' }));
+        const t = setTimeout(async () => {
+            try {
+                const resp = await apiClient.post('/shipping/check', {
+                    pincode,
+                    paymentMethod: formData.paymentMethod === 'cod' ? 'cod' : 'prepaid',
+                    items: checkItemsPayload,
+                });
+                const d = resp?.data?.data || {};
+                if (cancelled) return;
+                setPincodeCheck({
+                    status: 'done',
+                    serviceable: d.serviceable ?? null,
+                    message: String(d.message || ''),
+                    etaDays: d.estimatedDeliveryDays ?? null,
+                    codAvailable: d.codAvailable ?? null,
+                });
+            } catch (_e) {
+                if (!cancelled) {
+                    setPincodeCheck({ status: 'done', serviceable: null, message: '', etaDays: null, codAvailable: null });
+                }
+            }
+        }, 600);
+        return () => { cancelled = true; clearTimeout(t); };
+    }, [effectivePincode, formData.paymentMethod, checkItemsPayload]);
+
     const isCodEligible = useMemo(() => {
         if (!Array.isArray(normalizedItems) || normalizedItems.length === 0) return false;
         const globalEnabled = settings?.enableCod !== false;
@@ -282,6 +330,17 @@ const CheckoutPage = () => {
         const selected = savedAddresses.find((a) => a.id === selectedAddressId);
         if (!selected) {
             setError('Please select an address');
+            return;
+        }
+
+        // Block checkout when the pincode is confirmed non-serviceable.
+        if (pincodeCheck.serviceable === false) {
+            setError(pincodeCheck.message || 'Delivery is not available to this pincode. Please choose a different address.');
+            return;
+        }
+        // COD specifically requires COD-capable serviceability when known.
+        if (formData.paymentMethod === 'cod' && pincodeCheck.codAvailable === false) {
+            setError('Cash on Delivery is not available for this pincode. Please choose online payment.');
             return;
         }
 
@@ -721,6 +780,20 @@ const CheckoutPage = () => {
                                     ) : null}
                                 </div>
                             )}
+
+                            {/* Delivery availability for selected pincode */}
+                            {pincodeCheck.status === 'checking' ? (
+                                <div className="mt-4 text-[12px] text-glowalchemy-warm-gray">Checking delivery availability…</div>
+                            ) : pincodeCheck.status === 'done' && pincodeCheck.serviceable === false ? (
+                                <div className="mt-4 bg-red-50 border border-red-200 text-red-600 px-3 py-2 rounded-lg text-[13px]">
+                                    Delivery is not available to pincode {effectivePincode}. Please choose a different address.
+                                </div>
+                            ) : pincodeCheck.status === 'done' && pincodeCheck.serviceable === true ? (
+                                <div className="mt-4 bg-green-50 border border-green-200 text-green-700 px-3 py-2 rounded-lg text-[13px]">
+                                    Delivery available{pincodeCheck.etaDays ? ` · est. ${pincodeCheck.etaDays} day${pincodeCheck.etaDays > 1 ? 's' : ''}` : ''}
+                                    {formData.paymentMethod === 'cod' && pincodeCheck.codAvailable === false ? ' · COD not available for this pincode' : ''}
+                                </div>
+                            ) : null}
 
                             {/* Payment Method - Moved to bottom after address */}
                             <div className="mt-6">
