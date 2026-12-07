@@ -1,6 +1,17 @@
 import React from "react";
 import { Link } from "react-router-dom";
 import { FaFacebookF, FaYoutube, FaInstagram } from "react-icons/fa";
+import { SEO_SITE } from "../../config/seo";
+
+const SOCIAL_ICONS = {
+  Facebook: FaFacebookF,
+  YouTube: FaYoutube,
+  Instagram: FaInstagram,
+};
+
+const SOCIALS = SEO_SITE.social
+  .filter(s => SOCIAL_ICONS[s.name])
+  .map(s => ({ ...s, Icon: SOCIAL_ICONS[s.name] }));
 
 const Footer = () => {
   return (
@@ -14,15 +25,17 @@ const Footer = () => {
             Your one-stop shop for amazing products. Quality, style, and affordability all in one place.
           </p>
           <div className="flex space-x-3 text-lg">
-            <a href="#" className="text-glowalchemy-ivory hover:text-glowalchemy-terracotta transition-colors duration-200 hover:scale-110 transform">
-              <FaFacebookF />
-            </a>
-            <a href="#" className="text-glowalchemy-ivory hover:text-glowalchemy-terracotta transition-colors duration-200 hover:scale-110 transform">
-              <FaYoutube />
-            </a>
-            <a href="#" className="text-glowalchemy-ivory hover:text-glowalchemy-terracotta transition-colors duration-200 hover:scale-110 transform">
-              <FaInstagram />
-            </a>
+            {SOCIALS.map(({ url, name, Icon }) => (
+              <a
+                key={name}
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-glowalchemy-ivory hover:text-glowalchemy-terracotta transition-colors duration-200 hover:scale-110 transform"
+              >
+                <Icon />
+              </a>
+            ))}
           </div>
         </div>
 

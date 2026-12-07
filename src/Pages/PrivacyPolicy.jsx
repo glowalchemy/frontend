@@ -27,7 +27,7 @@ const PrivacyPolicy = () => {
                         <ul className="list-disc list-inside text-brand-muted mb-4">
                             <li>Name, email address, and phone number</li>
                             <li>Shipping and billing addresses</li>
-                            <li>Payment information (processed securely by Razorpay)</li>
+                            <li>Payment information (processed securely)</li>
                             <li>Order history and preferences</li>
                         </ul>
 
@@ -49,7 +49,7 @@ const PrivacyPolicy = () => {
                         </p>
                         <ul className="list-disc list-inside text-brand-muted mb-4">
                             <li>Secure HTTPS encryption</li>
-                            <li>Payment processing through Razorpay (PCI DSS compliant)</li>
+                            <li>Secure payment processing (PCI DSS compliant)</li>
                             <li>Regular security audits</li>
                             <li>Limited employee access to data</li>
                         </ul>
@@ -70,7 +70,7 @@ const PrivacyPolicy = () => {
                             We share information with trusted third parties:
                         </p>
                         <ul className="list-disc list-inside text-brand-muted mb-4">
-                            <li>Razorpay for payment processing</li>
+                            <li>Payment processors for transaction handling</li>
                             <li>Shipping partners for order delivery</li>
                             <li>Email service providers for communications</li>
                         </ul>

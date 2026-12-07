@@ -19,9 +19,6 @@ const TermsOfService = () => {
                         <p className="text-brand-muted mb-4">
                             Last updated: {new Date().toLocaleDateString()}
                         </p>
-                        <p className="text-brand-muted mb-4">
-                            This website is operated by shivantix
-                        </p>
 
                         <h2 className="text-xl font-semibold text-brand-ink mt-6 mb-3">1. Acceptance of Terms</h2>
                         <p className="text-brand-muted mb-4">
@@ -49,7 +46,7 @@ const TermsOfService = () => {
                         </p>
                         <ul className="list-disc list-inside text-brand-muted mb-4">
                             <li>Prices are subject to change without notice</li>
-                            <li>Payment is processed securely through Razorpay</li>
+                            <li>Payments are processed through secure payment gateways</li>
                             <li>All payments are final and non-refundable except as specified in our Refund Policy</li>
                         </ul>
 

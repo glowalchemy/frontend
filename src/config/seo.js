@@ -306,3 +306,37 @@ export const buildPageJsonLd = (config) => {
   );
   return { '@context': 'https://schema.org', '@graph': graph };
 };
+
+/**
+ * JSON-LD payload for a product detail page.
+ * Used by prerender-routes.mjs at build time for crawler-visible SEO.
+ */
+export const buildProductJsonLd = (product) => {
+  const url = `${SEO_SITE.domain}/${product.slug}`;
+  const price = Number(product.price) || 0;
+  const currency = 'INR';
+  const availability = Number(product.stock) > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock';
+
+  return {
+    '@type': 'Product',
+    '@id': url,
+    url,
+    name: product.name,
+    image: product.image || undefined,
+    description: product.description || product.name,
+    sku: product.sku || undefined,
+    brand: product.brand || { '@type': 'Brand', name: SEO_SITE.name },
+    offers: {
+      '@type': 'Offer',
+      url,
+      priceCurrency: currency,
+      price,
+      inventoryLevel: { '@type': 'QuantitativeValue', value: Number(product.stock) || 0 },
+      availability,
+      seller: { '@type': 'Organization', name: SEO_SITE.name },
+    },
+    aggregateRating: product.rating
+      ? { '@type': 'AggregateRating', ratingValue: product.rating, reviewCount: product.reviews || 0 }
+      : undefined,
+  };
+};

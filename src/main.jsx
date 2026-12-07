@@ -19,7 +19,12 @@ if (typeof window !== 'undefined' && window.location.pathname === '/') {
   fetchBanners({ position: 'home_hero' }).catch(() => {});
 }
 
-ReactDOM.createRoot(document.getElementById('root')).render(
+// Remove any build-time prerendered fallback inside #root before mounting —
+// it is the no-JS catalog fallback and must never duplicate React content.
+const rootEl = document.getElementById('root');
+if (rootEl) rootEl.innerHTML = '';
+
+ReactDOM.createRoot(rootEl).render(
   <React.StrictMode>
     <App />
     <ToastContainer

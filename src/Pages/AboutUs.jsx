@@ -58,7 +58,7 @@ const AboutUs = () => {
                             </div>
                             <h3 className="font-semibold text-brand-ink mb-2">Secure Shopping</h3>
                             <p className="text-brand-muted text-sm">
-                                100% secure payments with Razorpay and data protection
+                                100% secure payments and data protection
                             </p>
                         </div>
 
