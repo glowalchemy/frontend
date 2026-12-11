@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { apiClient } from '../api/client';
 import {
@@ -61,6 +61,21 @@ const PaymentGateway = ({
     const [selectedMethod, setSelectedMethod] = useState('');
     const [isProcessing, setIsProcessing] = useState(false);
     const [paymentError, setPaymentError] = useState('');
+    const [phonepeEnabled, setPhonepeEnabled] = useState(false);
+
+    useEffect(() => {
+        let cancelled = false;
+        apiClient.get('/payments/methods')
+            .then((resp) => {
+                const list = Array.isArray(resp?.data?.data) ? resp.data.data : [];
+                const phonepe = list.find((m) => m?.id === 'phonepe' || m?.type === 'phonepe');
+                if (!cancelled) setPhonepeEnabled(Boolean(phonepe?.enabled));
+            })
+            .catch(() => {
+                if (!cancelled) setPhonepeEnabled(false);
+            });
+        return () => { cancelled = true; };
+    }, []);
 
     const paymentMethods = [
         {
@@ -198,7 +213,10 @@ const PaymentGateway = ({
 
         try {
             if (!INTEGRATED_PROVIDERS.includes(selectedMethod)) {
-                throw new Error('This payment method is not available yet. Please choose PhonePe.');
+                throw new Error('This payment method is not available yet.');
+            }
+            if (selectedMethod === 'phonepe' && !phonepeEnabled) {
+                throw new Error('Online payments (PhonePe) are currently unavailable. Please use Cash on Delivery.');
             }
             await startRedirectPayment(selectedMethod);
             // On success the page redirects to the payment provider; do not

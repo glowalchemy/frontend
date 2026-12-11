@@ -21,10 +21,14 @@ export async function cancelOrder(orderId) {
 
 export async function fetchOrderDetail(orderId) {
     const res = await api.get(`/orders/${orderId}`);
-    return res.data;
+    // Backend wraps the order in { success, data } — unwrap it so callers get
+    // the order document itself.
+    const payload = res?.data;
+    return payload?.data && typeof payload.data === 'object' ? payload.data : payload;
 }
 
 export async function fetchShipmentTimeline(orderId) {
     const res = await api.get(`/orders/${orderId}/shipment-timeline`);
-    return res.data;
+    const payload = res?.data;
+    return payload?.data && typeof payload.data === 'object' ? payload.data : payload;
 }

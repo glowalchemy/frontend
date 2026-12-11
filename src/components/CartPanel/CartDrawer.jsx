@@ -3,8 +3,9 @@ import { Drawer, Button, IconButton, Typography, Box, Divider } from '@mui/mater
 import { MdDelete, MdClose } from 'react-icons/md';
 import { useCart } from '../../context/CartContext';
 import { useNavigate } from 'react-router-dom';
+import { FALLBACK_IMAGE_DATA_URI, resolveCartOrOrderItemImage } from '../../utils/productImage';
 
-const FALLBACK_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+const FALLBACK_IMAGE = FALLBACK_IMAGE_DATA_URI;
 
 const CartDrawer = ({ open, onClose }) => {
     const { items, removeFromCart, updateQuantity, loading } = useCart();
@@ -140,7 +141,7 @@ const CartDrawer = ({ open, onClose }) => {
                                             {/* Product Image */}
                                             <Box sx={{ width: 80, height: 80, overflow: 'hidden', borderRadius: 1 }}>
                                                 <img
-                                                    src={item.image || item.product?.image || FALLBACK_IMAGE}
+                                                    src={resolveCartOrOrderItemImage(item) || FALLBACK_IMAGE}
                                                     alt={item.product?.name || item.name}
                                                     style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                                                     onError={(e) => {

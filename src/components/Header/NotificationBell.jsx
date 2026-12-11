@@ -50,7 +50,18 @@ const NotificationBell = () => {
       await markRead(id);
     }
     handleClose();
-    navigate('/orders');
+    // Deep-link order notifications straight to the order's tracking view;
+    // fall back to the orders list for everything else.
+    const meta = n?.metadata && typeof n.metadata === 'object' ? n.metadata : null;
+    const orderId = String(meta?.orderId || '');
+    const metaPath = String(meta?.path || '');
+    if (orderId && /^\/order-tracking\?id=/.test(metaPath)) {
+      navigate(metaPath);
+    } else if (orderId) {
+      navigate(`/order-tracking?id=${encodeURIComponent(orderId)}`);
+    } else {
+      navigate('/orders');
+    }
   };
 
   const handleMarkAllRead = async () => {

@@ -1,9 +1,15 @@
-import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useContentSettings } from '../../context/ContentSettingsContext';
 import ImageWithFallback from '../../components/shared/ImageWithFallback';
 import { getBrandDisplayName } from '../../config/brand';
+
+const safeRedirectPath = (raw, fallback = '/profile') => {
+    const s = String(raw || '').trim();
+    if (!s || !s.startsWith('/') || s.startsWith('//') || s.startsWith('/\\')) return fallback;
+    return s;
+};
 
 const RegisterPage = () => {
     const { settings } = useContentSettings();
@@ -15,43 +21,65 @@ const RegisterPage = () => {
     });
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
+    const submitLockRef = useRef(false);
     const { register } = useAuth();
     const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
 
     const handleChange = (e) => {
         setFormData({
             ...formData,
             [e.target.name]: e.target.value,
         });
+        if (error) setError('');
     };
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-        setLoading(true);
+        if (submitLockRef.current) return;
         setError('');
 
-        try {
-            const parts = String(formData.name || '').trim().split(/\s+/).filter(Boolean);
-            const firstName = parts[0] || '';
-            const lastName = parts.length > 1 ? parts.slice(1).join(' ') : 'User';
+        const parts = String(formData.name || '').trim().split(/\s+/).filter(Boolean);
+        const firstName = parts[0] || '';
+        const lastName = parts.length > 1 ? parts.slice(1).join(' ') : 'User';
 
+        if (firstName.length < 2) {
+            setError('Please enter your full name (at least 2 characters).');
+            return;
+        }
+        const phoneDigits = String(formData.phone || '').replace(/\D/g, '');
+        if (formData.phone && (phoneDigits.length < 10 || phoneDigits.length > 15)) {
+            setError('Please enter a valid 10 to 15 digit mobile number.');
+            return;
+        }
+        if (String(formData.password || '').length < 6) {
+            setError('Password must be at least 6 characters long.');
+            return;
+        }
+
+        submitLockRef.current = true;
+        setLoading(true);
+
+        try {
             const result = await register({
                 firstName,
                 lastName,
-                email: formData.email,
-                phone: formData.phone,
+                email: formData.email.trim(),
+                phone: phoneDigits || undefined,
                 password: formData.password,
             });
 
             if (result.success) {
-                navigate('/profile');
+                const redirectTo = safeRedirectPath(searchParams.get('redirect'), '/profile');
+                navigate(redirectTo);
             } else {
-                setError(result.error);
+                setError(String(result.error || 'Registration failed'));
             }
         } catch (err) {
             setError('An unexpected error occurred. Please try again.');
             console.error('Registration error:', err);
         } finally {
+            submitLockRef.current = false;
             setLoading(false);
         }
     };
@@ -78,7 +106,10 @@ const RegisterPage = () => {
                         </h2>
                         <p className="mt-2 text-sm text-glowalchemy-warm-gray">
                             Already have an account?{' '}
-                            <Link to="/login" className="font-semibold text-glowalchemy-terracotta hover:text-glowalchemy-charcoal transition-colors">
+                            <Link
+                                to={searchParams.get('redirect') ? `/login?redirect=${encodeURIComponent(safeRedirectPath(searchParams.get('redirect')))}` : '/login'}
+                                className="font-semibold text-glowalchemy-terracotta hover:text-glowalchemy-charcoal transition-colors"
+                            >
                                 Sign in
                             </Link>
                         </p>

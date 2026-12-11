@@ -14,3 +14,23 @@ export async function createPaymentOrder(data) {
     const res = await api.post("/payments/create-order", data);
     return res.data;
 }
+
+export async function createDirectUpiOrder(data) {
+    const res = await api.post("/payments/direct-upi/create-order", data);
+    return res.data;
+}
+
+export async function getDirectUpiStatus(paymentId) {
+    const res = await api.get(`/payments/direct-upi/status/${encodeURIComponent(paymentId)}`);
+    return res.data;
+}
+
+export async function submitDirectUpiReference(data) {
+    const res = await api.post("/payments/direct-upi/submit-reference", data);
+    return res.data;
+}
+
+export async function verifyDirectUpiPayment(data) {
+    const res = await api.post("/payments/direct-upi/verify", data);
+    return res.data;
+}

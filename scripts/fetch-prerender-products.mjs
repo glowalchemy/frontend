@@ -44,10 +44,17 @@ async function fetchPublicProducts(apiUrl) {
     // apiUrl is an origin; strip a trailing /api or slashes so the products
     // path is appended exactly once.
     const base = String(apiUrl || '').trim().replace(/\/+$/, '').replace(/\/api$/i, '');
-    const response = await fetch(`${base}/api/products?mode=public&page=1&limit=1000`, {
-      headers: { 'Accept': 'application/json' },
-      signal: AbortSignal.timeout(15000)
-    });
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
+    let response;
+    try {
+      response = await fetch(`${base}/api/products?mode=public&page=1&limit=1000`, {
+        headers: { 'Accept': 'application/json' },
+        signal: controller.signal
+      });
+    } finally {
+      clearTimeout(timeoutId);
+    }
 
     if (!response.ok) {
       console.error(`[prerender-products] API error: ${response.status} ${response.statusText}`);

@@ -7,9 +7,12 @@ import { apiClient } from '../api/client';
 import { FaArrowLeft } from 'react-icons/fa';
 import { FiShoppingCart, FiUser, FiCheck, FiMapPin } from 'react-icons/fi';
 import { trackInitiateCheckout } from '../utils/metaPixelSdk';
+import { resolveCartOrOrderItemImage } from '../utils/productImage';
+import { createDirectUpiOrder } from '../api/payments';
+import DirectUpiModal from '../components/DirectUpiModal';
 
 const CheckoutPage = () => {
-    const { items, fetchCart, clearCart, loading: cartLoading } = useCart();
+    const { items, fetchCart, clearCart, loading: cartLoading, isHydrated } = useCart();
     const { user } = useAuth();
     const { settings } = useContentSettings();
     const location = useLocation();
@@ -47,15 +50,59 @@ const CheckoutPage = () => {
 
     const storageKey = useMemo(() => `addresses_${userKey}`, [userKey]);
 
-    const normalizedCartItems = Array.isArray(items)
-        ? items.filter((it) => {
-            if (!it || typeof it !== 'object') return false;
-            const pid = it?.product?._id || it?.product || it?._id || it?.productId;
-            return Boolean(pid);
-        })
-        : [];
+    const normalizedCartItems = useMemo(() => (
+        Array.isArray(items)
+            ? items.filter((it) => {
+                if (!it || typeof it !== 'object') return false;
+                const pid = it?.product?._id || it?.product || it?._id || it?.productId;
+                return Boolean(pid);
+            })
+            : []
+    ), [items]);
 
-    const normalizedItems = isBuyNowMode ? buyNowItems : normalizedCartItems;
+    const normalizedItems = useMemo(
+        () => (isBuyNowMode ? buyNowItems : normalizedCartItems),
+        [isBuyNowMode, buyNowItems, normalizedCartItems],
+    );
+
+    const [paymentMethodsState, setPaymentMethodsState] = useState({
+        loading: true,
+        directUpiEnabled: false,
+        phonepeEnabled: false,
+        error: '',
+    });
+    const [directUpiSession, setDirectUpiSession] = useState(null);
+
+    useEffect(() => {
+        let cancelled = false;
+        const loadMethods = async () => {
+            try {
+                const resp = await apiClient.get('/payments/methods');
+                const list = Array.isArray(resp?.data?.data) ? resp.data.data : [];
+                const directUpi = list.find((m) => m?.id === 'direct_upi' || m?.type === 'direct_upi');
+                const phonepe = list.find((m) => m?.id === 'phonepe' || m?.type === 'phonepe');
+                if (!cancelled) {
+                    setPaymentMethodsState({
+                        loading: false,
+                        directUpiEnabled: Boolean(directUpi?.enabled),
+                        phonepeEnabled: Boolean(phonepe?.enabled),
+                        error: '',
+                    });
+                }
+            } catch (_e) {
+                if (!cancelled) {
+                    setPaymentMethodsState({
+                        loading: false,
+                        directUpiEnabled: false,
+                        phonepeEnabled: false,
+                        error: 'Unable to verify online payment availability.',
+                    });
+                }
+            }
+        };
+        loadMethods();
+        return () => { cancelled = true; };
+    }, []);
 
     const [loading, setLoading] = useState(false);
 
@@ -63,6 +110,7 @@ const CheckoutPage = () => {
     // render, so two fast clicks (or a double Enter) could otherwise create two
     // orders and two Shiprocket shipments. This ref blocks re-entry immediately.
     const submitLockRef = useRef(false);
+    const orderPlacedRef = useRef(false);
 
     // Stable id for this checkout attempt: the backend returns the order it
     // already created instead of creating a duplicate when the same id arrives
@@ -96,7 +144,10 @@ const CheckoutPage = () => {
         country: 'India',
 
         // Payment
-        paymentMethod: 'phonepe',
+        // Empty default: the effect below auto-selects the first enabled
+        // method once /payments/methods resolves, so a disabled gateway can
+        // never appear pre-selected.
+        paymentMethod: '',
     });
 
     // Pincode serviceability check (Shiprocket-backed, server-side).
@@ -114,21 +165,27 @@ const CheckoutPage = () => {
         return productId ? { productId: String(productId), quantity: Number(it?.quantity ?? 1) || 1 } : null;
     }).filter(Boolean), [normalizedItems]);
 
+    const checkItemsKey = useMemo(() => JSON.stringify(checkItemsPayload), [checkItemsPayload]);
+
     useEffect(() => {
         const pincode = String(effectivePincode || '').replace(/\D/g, '');
         if (pincode.length !== 6) {
-            setPincodeCheck({ status: 'idle', serviceable: null, message: '', etaDays: null, codAvailable: null });
+            setPincodeCheck((prev) => (
+                prev.status === 'idle' && prev.serviceable === null
+                    ? prev
+                    : { status: 'idle', serviceable: null, message: '', etaDays: null, codAvailable: null }
+            ));
             return undefined;
         }
         let cancelled = false;
-        setPincodeCheck((prev) => ({ ...prev, status: 'checking' }));
+        setPincodeCheck((prev) => (prev.status === 'checking' ? prev : { ...prev, status: 'checking' }));
         const t = setTimeout(async () => {
             try {
                 const resp = await apiClient.post('/shipping/check', {
                     pincode,
                     paymentMethod: formData.paymentMethod === 'cod' ? 'cod' : 'prepaid',
                     items: checkItemsPayload,
-                });
+                }, { timeout: 8000 });
                 const d = resp?.data?.data || {};
                 if (cancelled) return;
                 setPincodeCheck({
@@ -145,7 +202,8 @@ const CheckoutPage = () => {
             }
         }, 600);
         return () => { cancelled = true; clearTimeout(t); };
-    }, [effectivePincode, formData.paymentMethod, checkItemsPayload]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [effectivePincode, formData.paymentMethod, checkItemsKey]);
 
     const isCodEligible = useMemo(() => {
         if (!Array.isArray(normalizedItems) || normalizedItems.length === 0) return false;
@@ -158,12 +216,30 @@ const CheckoutPage = () => {
         });
     }, [normalizedItems, settings?.enableCod]);
 
+    const isDirectUpiEnabled = paymentMethodsState.directUpiEnabled;
+    const isPhonePeEnabled = paymentMethodsState.phonepeEnabled;
+    const hasAnyPaymentMethod = isDirectUpiEnabled || isPhonePeEnabled || isCodEligible;
+
     useEffect(() => {
-        if (!isCodEligible && formData.paymentMethod === 'cod') {
-            setFormData((prev) => ({ ...prev, paymentMethod: 'phonepe' }));
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isCodEligible]);
+        if (paymentMethodsState.loading) return;
+        setFormData((prev) => {
+            if (prev.paymentMethod === 'direct_upi' && !isDirectUpiEnabled) {
+                return { ...prev, paymentMethod: isPhonePeEnabled ? 'phonepe' : (isCodEligible ? 'cod' : '') };
+            }
+            if (prev.paymentMethod === 'phonepe' && !isPhonePeEnabled) {
+                return { ...prev, paymentMethod: isDirectUpiEnabled ? 'direct_upi' : (isCodEligible ? 'cod' : '') };
+            }
+            if (prev.paymentMethod === 'cod' && !isCodEligible) {
+                return { ...prev, paymentMethod: isDirectUpiEnabled ? 'direct_upi' : (isPhonePeEnabled ? 'phonepe' : '') };
+            }
+            if (!prev.paymentMethod) {
+                if (isDirectUpiEnabled) return { ...prev, paymentMethod: 'direct_upi' };
+                if (isPhonePeEnabled) return { ...prev, paymentMethod: 'phonepe' };
+                if (isCodEligible) return { ...prev, paymentMethod: 'cod' };
+            }
+            return prev;
+        });
+    }, [paymentMethodsState.loading, isDirectUpiEnabled, isPhonePeEnabled, isCodEligible]);
 
     useEffect(() => {
         try {
@@ -184,7 +260,13 @@ const CheckoutPage = () => {
 
     useEffect(() => {
         if (!user) {
-            navigate('/login');
+            const back = `${location.pathname}${location.search}`;
+            navigate(`/login?redirect=${encodeURIComponent(back)}`, { replace: true });
+            return;
+        }
+
+        if (orderPlacedRef.current) return;
+        if (!isBuyNowMode && (!isHydrated || cartLoading)) {
             return;
         }
 
@@ -192,7 +274,7 @@ const CheckoutPage = () => {
             navigate('/cart');
             return;
         }
-    }, [user, normalizedItems.length, navigate]);
+    }, [user, normalizedItems.length, navigate, location.pathname, location.search, isBuyNowMode, isHydrated, cartLoading]);
 
     // Fetch fresh cart data on load to ensure shipping fields are populated
     useEffect(() => {
@@ -202,12 +284,33 @@ const CheckoutPage = () => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [user, isBuyNowMode]);
 
-    // Meta Pixel: Track InitiateCheckout when checkout page loads with items
+    // Meta Pixel: Track InitiateCheckout once per logical checkout load after hydration
+    const hasTrackedInitiateCheckoutRef = useRef(false);
     useEffect(() => {
-        if (normalizedItems.length > 0) {
-            trackInitiateCheckout(normalizedItems);
+        if (hasTrackedInitiateCheckoutRef.current) return;
+        if (!isBuyNowMode && (!isHydrated || cartLoading)) return;
+        if (normalizedItems.length === 0) return;
+
+        hasTrackedInitiateCheckoutRef.current = true;
+        try {
+            const totalValue = normalizedItems.reduce((sum, it) => {
+                const qty = Number(it?.quantity ?? 1) || 1;
+                const price = Number(it?.price ?? it?.product?.price ?? 0) || 0;
+                return sum + price * qty;
+            }, 0);
+            trackInitiateCheckout(
+                { items: normalizedItems, totalValue },
+                {
+                    email: user?.email || formData.email,
+                    phone: user?.phone || formData.phone,
+                    firstName: user?.firstName || formData.firstName,
+                    lastName: user?.lastName || formData.lastName,
+                },
+            );
+        } catch (_e) {
+            // Analytics failures must never block checkout
         }
-    }, [normalizedItems]);
+    }, [normalizedItems, isBuyNowMode, isHydrated, cartLoading, user, formData.email, formData.phone, formData.firstName, formData.lastName]);
 
     const handleChange = (e) => {
         setFormData({
@@ -218,7 +321,6 @@ const CheckoutPage = () => {
 
     const TAX_RATE = Number(import.meta.env.VITE_TAX_RATE ?? 0.18);
     const roundMoney = (v) => Math.round((Number(v ?? 0) || 0) * 100) / 100;
-    const roundRupees = (v) => Math.round(Number(v ?? 0) || 0);
 
     const computeSubtotal = (cartItems) => {
         if (!Array.isArray(cartItems) || cartItems.length === 0) return 0;
@@ -287,7 +389,7 @@ const CheckoutPage = () => {
     const rawPayableAmount = roundMoney(
         subtotalAmount + SHIPPING_AMOUNT + taxAmount + (formData.paymentMethod === 'cod' ? codChargeTotal : 0)
     );
-    const payableAmount = roundRupees(rawPayableAmount);
+    const payableAmount = rawPayableAmount;
 
     const customerName = `${formData.firstName || ''} ${formData.lastName || ''}`.trim();
 
@@ -327,6 +429,22 @@ const CheckoutPage = () => {
 
     const goToPayment = async () => {
         setError('');
+
+        // Hard guards: never submit an empty cart or a zero/invalid order.
+        if (!Array.isArray(normalizedItems) || normalizedItems.length === 0) {
+            setError('Your cart is empty. Please add items before checkout.');
+            navigate('/cart');
+            return;
+        }
+        if (!(Number(payableAmount) > 0) || !Number.isFinite(Number(payableAmount))) {
+            setError('Order total is invalid. Please review your cart and try again.');
+            return;
+        }
+        if (!formData.paymentMethod) {
+            setError('Please select a payment method.');
+            return;
+        }
+
         const selected = savedAddresses.find((a) => a.id === selectedAddressId);
         if (!selected) {
             setError('Please select an address');
@@ -404,7 +522,7 @@ const CheckoutPage = () => {
                     quantity,
                     selectedSize: it?.selectedSize || it?.size || '',
                     selectedColor: it?.selectedColor || it?.color || '',
-                    selectedImage: it?.selectedImage || it?.image || p?.image || '',
+                    selectedImage: resolveCartOrOrderItemImage(it),
                     shippingCharge: Math.round(shippingCharge * 100) / 100,
                     isFlatShipping,
                 };
@@ -443,10 +561,6 @@ const CheckoutPage = () => {
             try {
                 try { await fetchCart(); } catch (_e) {}
 
-                if (isBuyNowMode) {
-                    try { sessionStorage.removeItem('buy_now'); } catch (_e2) {}
-                }
-
                 const resp = await apiClient.post('/orders/cod', {
                     clientRequestId: clientRequestIdRef.current,
                     currency: 'INR',
@@ -466,8 +580,9 @@ const CheckoutPage = () => {
                     throw new Error(data?.message || data?.error || 'Failed to place COD order');
                 }
 
-                if (!isBuyNowMode) {
-                    try { await clearCart(); } catch (_e3) {}
+                orderPlacedRef.current = true;
+                if (isBuyNowMode) {
+                    try { sessionStorage.removeItem('buy_now'); } catch (_e2) {}
                 }
 
                 navigate('/summary', {
@@ -497,6 +612,64 @@ const CheckoutPage = () => {
             }
         }
 
+        if (formData.paymentMethod === 'direct_upi') {
+            if (!isDirectUpiEnabled) {
+                setError('Direct UPI payment is currently unavailable.');
+                return;
+            }
+            if (submitLockRef.current) return;
+            submitLockRef.current = true;
+            setLoading(true);
+            try {
+                try { await fetchCart(); } catch (_e) {}
+
+                const resp = await createDirectUpiOrder({
+                    idempotencyKey: clientRequestIdRef.current,
+                    currency: 'INR',
+                    orderData: {
+                        currency: 'INR',
+                        subtotal: subtotalAmount,
+                        shipping: SHIPPING_AMOUNT,
+                        tax: taxAmount,
+                        codCharge: 0,
+                        total: payableAmount,
+                        paymentMethod: 'direct_upi',
+                        items: orderItems,
+                        customer,
+                        address,
+                    },
+                });
+                if (!resp?.success || !resp?.paymentId) {
+                    throw new Error(resp?.message || 'Failed to initialize Direct UPI payment');
+                }
+                try {
+                    localStorage.setItem('lastDirectUpiPaymentId', String(resp.paymentId));
+                } catch (_e) {}
+                setDirectUpiSession({
+                    ...resp,
+                    customer,
+                    address,
+                });
+                return;
+            } catch (e) {
+                const msg = e?.response?.data?.message || e?.message || 'Unable to initialize Direct UPI payment.';
+                setError(String(msg));
+                return;
+            } finally {
+                submitLockRef.current = false;
+                setLoading(false);
+            }
+        }
+
+        if (!isPhonePeEnabled) {
+            setError(
+                isCodEligible
+                    ? 'Online payment is currently unavailable. Please select Cash on Delivery.'
+                    : 'No payment methods are currently available for this order.'
+            );
+            return;
+        }
+
         const orderData = {
             currency: 'INR',
             subtotal: subtotalAmount,
@@ -524,10 +697,6 @@ const CheckoutPage = () => {
         try {
             try { await fetchCart(); } catch (_e) {}
 
-            if (isBuyNowMode) {
-                try { sessionStorage.removeItem('buy_now'); } catch (_e2) {}
-            }
-
             const resp = await apiClient.post('/payments/create-order', {
                 amount: amountRupees,
                 currency: 'INR',
@@ -542,6 +711,10 @@ const CheckoutPage = () => {
                 throw new Error(data?.message || data?.error || 'PhonePe initiation failed');
             }
 
+            if (isBuyNowMode) {
+                try { sessionStorage.removeItem('buy_now'); } catch (_e2) {}
+            }
+
             try {
                 localStorage.setItem('lastPaymentProviderOrderId', String(data?.providerOrderId || ''));
                 localStorage.setItem('lastPaymentId', String(data?.paymentId || ''));
@@ -552,20 +725,11 @@ const CheckoutPage = () => {
 
             window.location.assign(String(nextUrl));
         } catch (e) {
-            const msg = e?.response?.data?.message || e?.response?.data?.error || e?.message || 'Failed to initiate PhonePe payment';
+            if (e?.response?.status === 503) {
+                setPaymentMethodsState((prev) => ({ ...prev, phonepeEnabled: false }));
+            }
+            const msg = e?.response?.data?.message || e?.response?.data?.error || e?.message || 'Online payment is currently unavailable. Please try again or use Cash on Delivery.';
             setError(String(msg));
-            navigate('/payment', {
-                state: {
-                    items: normalizedItems,
-                    subtotal: subtotalAmount,
-                    shipping: SHIPPING_AMOUNT,
-                    tax: taxAmount,
-                    total: payableAmount,
-                    amount: payableAmount,
-                    customer,
-                    address,
-                }
-            });
         } finally {
             submitLockRef.current = false;
             setLoading(false);
@@ -767,7 +931,7 @@ const CheckoutPage = () => {
                                                         {addr.phone ? (<div className="text-[13px] text-glowalchemy-warm-gray mt-1">{addr.phone}</div>) : null}
                                                         <div className="text-[13px] text-glowalchemy-charcoal mt-1 leading-5">
                                                             <div>{addr.line1}{addr.line2 ? `, ${addr.line2}` : ''}</div>
-                                                            <div>{addr.city}{addr.state ? `, ${addr.state}` : ''}, {addr.state || ''}{addr.postalCode ? ` - ${addr.postalCode}` : ''}</div>
+                                                            <div>{addr.city}{addr.state ? `, ${addr.state}` : ''}{addr.postalCode ? ` - ${addr.postalCode}` : ''}</div>
                                                         </div>
                                                     </div>
                                                 </div>
@@ -793,6 +957,10 @@ const CheckoutPage = () => {
                                     Delivery available{pincodeCheck.etaDays ? ` · est. ${pincodeCheck.etaDays} day${pincodeCheck.etaDays > 1 ? 's' : ''}` : ''}
                                     {formData.paymentMethod === 'cod' && pincodeCheck.codAvailable === false ? ' · COD not available for this pincode' : ''}
                                 </div>
+                            ) : pincodeCheck.status === 'done' && pincodeCheck.serviceable === null ? (
+                                <div className="mt-4 bg-glowalchemy-ivory border border-glowalchemy-sand text-glowalchemy-warm-gray px-3 py-2 rounded-lg text-[12px]">
+                                    {pincodeCheck.message || 'Delivery serviceability check is currently unavailable; you can still proceed with your order.'}
+                                </div>
                             ) : null}
 
                             {/* Payment Method - Moved to bottom after address */}
@@ -800,11 +968,39 @@ const CheckoutPage = () => {
                                 <div className="text-[14px] sm:text-[15px] font-bold text-glowalchemy-charcoal mb-3">Payment Method</div>
                                 
                                 <div className="flex flex-col gap-2.5 sm:gap-3">
+                                    {/* Direct UPI Payment Option */}
+                                    {isDirectUpiEnabled && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setFormData((prev) => ({ ...prev, paymentMethod: 'direct_upi' }))}
+                                            className={`w-full flex items-center gap-3 p-3 sm:p-4 rounded-[10px] border transition-all duration-200 ${formData.paymentMethod === 'direct_upi' ? 'border-[var(--color-primary)] bg-[var(--color-surface-muted)] ring-1 ring-brand-primary/20' : 'border-glowalchemy-sand bg-glowalchemy-white hover:border-brand-line'}`}
+                                        >
+                                            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg bg-glowalchemy-terracotta flex items-center justify-center flex-shrink-0 text-white font-bold text-sm">
+                                                UPI
+                                            </div>
+                                            <div className="flex-1 min-w-0 text-left">
+                                                <div className="text-[13px] sm:text-[14px] font-bold text-glowalchemy-charcoal">Pay using UPI</div>
+                                                <div className="text-[11px] sm:text-[12px] text-brand-muted mt-0.5">Google Pay, PhonePe App, Paytm, BHIM</div>
+                                            </div>
+                                            <div className={`w-5 h-5 sm:w-5 sm:h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 ${formData.paymentMethod === 'direct_upi' ? 'border-[var(--color-primary)] bg-glowalchemy-terracotta' : 'border-brand-line'}`}>
+                                                {formData.paymentMethod === 'direct_upi' && (
+                                                    <svg className="w-3 h-3 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
+                                                    </svg>
+                                                )}
+                                            </div>
+                                        </button>
+                                    )}
+
                                     {/* PhonePe Payment Option */}
                                     <button
                                         type="button"
-                                        onClick={() => setFormData((prev) => ({ ...prev, paymentMethod: 'phonepe' }))}
-                                        className={`w-full flex items-center gap-3 p-3 sm:p-4 rounded-[10px] border transition-all duration-200 ${formData.paymentMethod === 'phonepe' ? 'border-[var(--color-primary)] bg-[var(--color-surface-muted)] ring-1 ring-brand-primary/20' : 'border-glowalchemy-sand bg-glowalchemy-white hover:border-brand-line'}`}
+                                        onClick={() => {
+                                            if (!isPhonePeEnabled) return;
+                                            setFormData((prev) => ({ ...prev, paymentMethod: 'phonepe' }));
+                                        }}
+                                        disabled={!isPhonePeEnabled}
+                                        className={`w-full flex items-center gap-3 p-3 sm:p-4 rounded-[10px] border transition-all duration-200 ${formData.paymentMethod === 'phonepe' ? 'border-[var(--color-primary)] bg-[var(--color-surface-muted)] ring-1 ring-brand-primary/20' : 'border-glowalchemy-sand bg-glowalchemy-white'} ${!isPhonePeEnabled ? 'opacity-60 cursor-not-allowed' : 'hover:border-brand-line'}`}
                                     >
                                         {/* Icon */}
                                         <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg bg-[#5f259f] flex items-center justify-center flex-shrink-0">
@@ -816,7 +1012,13 @@ const CheckoutPage = () => {
                                         {/* Text Content */}
                                         <div className="flex-1 min-w-0 text-left">
                                             <div className="text-[13px] sm:text-[14px] font-bold text-glowalchemy-charcoal">Pay Online (UPI)</div>
-                                            <div className="text-[11px] sm:text-[12px] text-brand-muted mt-0.5">PhonePe, GPay, Paytm</div>
+                                            <div className="text-[11px] sm:text-[12px] text-brand-muted mt-0.5">
+                                                {paymentMethodsState.loading
+                                                    ? 'Checking availability...'
+                                                    : isPhonePeEnabled
+                                                        ? 'PhonePe, GPay, Paytm'
+                                                        : 'Online payments are currently unavailable'}
+                                            </div>
                                         </div>
                                         
                                         {/* Selection Indicator */}
@@ -876,20 +1078,41 @@ const CheckoutPage = () => {
                                 </div>
                             </div>
                         </div>
-                        <div className="hidden lg:block lg:col-span-1">
+                        <div className="lg:col-span-1">
                             <div className="bg-glowalchemy-white rounded-2xl shadow-lg p-6 mb-6">
                                 <h2 className="text-lg font-semibold text-glowalchemy-charcoal mb-4">Order Summary</h2>
 
                                 <div className="mb-4">
                                     <div className="text-sm font-extrabold text-glowalchemy-charcoal">Payment Method</div>
                                     <div className="mt-2 space-y-2">
+                                        {isDirectUpiEnabled && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setFormData((prev) => ({ ...prev, paymentMethod: 'direct_upi' }))}
+                                                className={`w-full text-left rounded-xl border px-3 py-2.5 transition ${formData.paymentMethod === 'direct_upi' ? 'border-[var(--color-primary)] ring-1 ring-brand-primary/30 bg-[var(--color-surface-muted)]' : 'border-glowalchemy-sand bg-glowalchemy-white'}`}
+                                            >
+                                                <div className="text-[13px] font-extrabold text-glowalchemy-charcoal">Pay using UPI</div>
+                                                <div className="text-[12px] text-glowalchemy-warm-gray">GPay, PhonePe, Paytm, BHIM</div>
+                                            </button>
+                                        )}
+
                                         <button
                                             type="button"
-                                            onClick={() => setFormData((prev) => ({ ...prev, paymentMethod: 'phonepe' }))}
-                                            className={`w-full text-left rounded-xl border px-3 py-2.5 transition ${formData.paymentMethod === 'phonepe' ? 'border-[var(--color-primary)] ring-1 ring-brand-primary/30 bg-[var(--color-surface-muted)]' : 'border-glowalchemy-sand bg-glowalchemy-white'}`}
+                                            onClick={() => {
+                                                if (!isPhonePeEnabled) return;
+                                                setFormData((prev) => ({ ...prev, paymentMethod: 'phonepe' }));
+                                            }}
+                                            disabled={!isPhonePeEnabled}
+                                            className={`w-full text-left rounded-xl border px-3 py-2.5 transition ${formData.paymentMethod === 'phonepe' ? 'border-[var(--color-primary)] ring-1 ring-brand-primary/30 bg-[var(--color-surface-muted)]' : 'border-glowalchemy-sand bg-glowalchemy-white'} ${!isPhonePeEnabled ? 'opacity-50 cursor-not-allowed' : ''}`}
                                         >
                                             <div className="text-[13px] font-extrabold text-glowalchemy-charcoal">Pay Online (UPI)</div>
-                                            <div className="text-[12px] text-glowalchemy-warm-gray">PhonePe payment</div>
+                                            <div className="text-[12px] text-glowalchemy-warm-gray">
+                                                {paymentMethodsState.loading
+                                                    ? 'Checking availability...'
+                                                    : isPhonePeEnabled
+                                                        ? 'PhonePe payment'
+                                                        : 'Currently unavailable'}
+                                            </div>
                                         </button>
 
                                         <button
@@ -904,7 +1127,7 @@ const CheckoutPage = () => {
                                             <div className="text-[13px] font-extrabold text-glowalchemy-charcoal">Cash on Delivery</div>
                                             <div className="text-[12px] text-glowalchemy-warm-gray">
                                                 {isCodEligible
-                                                    ? `COD charge: ₹${Number(codChargeTotal || 0).toFixed(2)}`
+                                                    ? `COD Fee: ₹${Number(codChargeTotal || 0).toFixed(2)}`
                                                     : (settings?.enableCod === false ? 'COD is disabled by admin' : 'Not available for one or more items')}
                                             </div>
                                         </button>
@@ -914,25 +1137,25 @@ const CheckoutPage = () => {
                                 <div className="space-y-2 text-sm">
                                     <div className="flex justify-between">
                                         <span className="text-glowalchemy-warm-gray">Subtotal</span>
-                                        <span className="font-semibold">₹{subtotalAmount.toFixed(0)}</span>
+                                        <span className="font-semibold">₹{subtotalAmount.toFixed(2)}</span>
                                     </div>
                                     <div className="flex justify-between">
-                                        <span className="text-glowalchemy-warm-gray">Tax</span>
-                                        <span className="font-semibold">₹{taxAmount.toFixed(0)}</span>
+                                        <span className="text-glowalchemy-warm-gray">GST</span>
+                                        <span className="font-semibold">₹{taxAmount.toFixed(2)}</span>
                                     </div>
                                     <div className="flex justify-between">
                                         <span className="text-glowalchemy-warm-gray">Shipping</span>
-                                        <span className="font-semibold">{SHIPPING_AMOUNT === 0 ? 'FREE' : `₹${SHIPPING_AMOUNT.toFixed(0)}`}</span>
+                                        <span className="font-semibold">{SHIPPING_AMOUNT === 0 ? 'FREE' : `₹${SHIPPING_AMOUNT.toFixed(2)}`}</span>
                                     </div>
                                     {formData.paymentMethod === 'cod' ? (
                                         <div className="flex justify-between">
-                                            <span className="text-glowalchemy-warm-gray">COD Charge</span>
-                                            <span className="font-semibold">₹{codChargeTotal.toFixed(0)}</span>
+                                            <span className="text-glowalchemy-warm-gray">COD Fee</span>
+                                            <span className="font-semibold">₹{codChargeTotal.toFixed(2)}</span>
                                         </div>
                                     ) : null}
                                     <div className="border-t pt-2 flex justify-between">
                                         <span className="font-bold">Total</span>
-                                        <span className="font-extrabold">₹{payableAmount.toFixed(0)}</span>
+                                        <span className="font-extrabold">₹{payableAmount.toFixed(2)}</span>
                                     </div>
                                 </div>
 
@@ -946,7 +1169,7 @@ const CheckoutPage = () => {
 
                                     <button
                                         onClick={goToPayment}
-                                        disabled={loading || !selectedAddressId || isAddingNew}
+                                        disabled={loading || !selectedAddressId || isAddingNew || !hasAnyPaymentMethod || !formData.paymentMethod}
                                         className="flex-1 bg-glowalchemy-terracotta text-white py-3 rounded-lg font-semibold hover:bg-[var(--color-primary-hover)] transition-colors disabled:bg-brand-sage disabled:cursor-not-allowed"
                                     >
                                         {loading ? 'Processing...' : (formData.paymentMethod === 'cod' ? 'Place COD Order' : 'Continue to Payment')}
@@ -959,13 +1182,13 @@ const CheckoutPage = () => {
                     <div className="sm:hidden fixed bottom-0 left-0 right-0 z-sticky bg-glowalchemy-white border-t border-glowalchemy-sand px-4 py-3 pb-[calc(env(safe-area-inset-bottom)+12px)]">
                         <div className="flex items-center justify-between gap-3">
                             <div className="min-w-0">
-                                <div className="text-[16px] font-extrabold text-glowalchemy-terracotta truncate">₹{payableAmount.toFixed(0)}</div>
+                                <div className="text-[16px] font-extrabold text-glowalchemy-terracotta truncate">₹{payableAmount.toFixed(2)}</div>
                                 <div className="text-[12px] text-brand-muted">Inclusive of all taxes</div>
                             </div>
                             <button
                                 type="button"
                                 onClick={goToPayment}
-                                disabled={loading || !selectedAddressId || isAddingNew}
+                                disabled={loading || !selectedAddressId || isAddingNew || !hasAnyPaymentMethod || !formData.paymentMethod}
                                 className="h-12 px-6 inline-flex items-center justify-center rounded-xl bg-[var(--color-primary)] disabled:bg-[var(--color-text-muted)] text-white text-sm font-extrabold shadow-sm flex-1"
                             >
                                 {loading ? 'Processing...' : (formData.paymentMethod === 'cod' ? 'Place COD Order' : 'Continue to Payment')}
@@ -974,6 +1197,36 @@ const CheckoutPage = () => {
                     </div>
                 </div>
             </div>
+
+            {directUpiSession ? (
+                <DirectUpiModal
+                    session={directUpiSession}
+                    onClose={() => setDirectUpiSession(null)}
+                    onConfirmed={async (verifiedData) => {
+                        orderPlacedRef.current = true;
+                        if (isBuyNowMode) {
+                            try { sessionStorage.removeItem('buy_now'); } catch (_e) {}
+                        }
+                        setDirectUpiSession(null);
+                        navigate('/summary', {
+                            replace: true,
+                            state: {
+                                orderId: String(verifiedData?.orderId || ''),
+                                orderNumber: String(verifiedData?.orderNumber || ''),
+                                items: normalizedItems,
+                                subtotal: subtotalAmount,
+                                shipping: SHIPPING_AMOUNT,
+                                tax: taxAmount,
+                                codCharge: 0,
+                                total: payableAmount,
+                                paymentMethod: 'direct_upi',
+                                customer: directUpiSession.customer,
+                                address: directUpiSession.address,
+                            },
+                        });
+                    }}
+                />
+            ) : null}
         </div>
     );
 };

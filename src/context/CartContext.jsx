@@ -1,9 +1,10 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { apiClient } from '../api/client';
 import { toast } from 'react-toastify';
 import { useAuth } from './AuthContext';
 import { trackAddToCart } from '../utils/metaPixelSdk';
 import { normalizeApiError } from '../utils/errors';
+import { resolveCartOrOrderItemImage } from '../utils/productImage';
 
 const CartContext = createContext();
 
@@ -23,6 +24,13 @@ export const CartProvider = ({ children }) => {
     const [itemCount, setItemCount] = useState(0);
     const [isHydrated, setIsHydrated] = useState(false);
     const [cartSynced, setCartSynced] = useState(false);
+    const mergingGuestRef = useRef(false);
+
+    const hasAuthSession = useCallback(() => {
+        const uid = user?._id || user?.id || user?.userId;
+        const tok = typeof window !== 'undefined' ? localStorage.getItem('token') : '';
+        return Boolean(uid && tok);
+    }, [user]);
 
     const getUserId = useCallback(() => {
         const uid = user?._id || user?.id || user?.userId;
@@ -294,6 +302,51 @@ export const CartProvider = ({ children }) => {
 
         const detailObject = normalizeDetails(productMeta);
         const variantPayload = extractVariantPayload(variant);
+        const targetKey = makeLineKey({ _id: productId, size: variantPayload?.size, color: variantPayload?.color });
+
+        const applyLocalAdd = () => {
+            const existingItem = items.find((item) => makeLineKey(item) === targetKey);
+            let newItems;
+            if (existingItem) {
+                newItems = items.map((item) =>
+                    makeLineKey(item) === targetKey
+                        ? { ...item, quantity: (item.quantity || 0) + quantity }
+                        : item
+                );
+            } else {
+                const newItem = {
+                    _id: productId,
+                    product: {
+                        _id: productId,
+                        name: detailObject.name || 'Product',
+                        price: Number.isFinite(Number(detailObject.price)) ? Number(detailObject.price) : 0,
+                        image: detailObject.image || '',
+                        brand: detailObject.brand || '',
+                        sku: typeof detailObject.sku === 'string' ? detailObject.sku : '',
+                        size: variantPayload.size,
+                        color: variantPayload.color,
+                    },
+                    sku: typeof detailObject.sku === 'string' ? detailObject.sku : '',
+                    price: Number.isFinite(Number(detailObject.price)) ? Number(detailObject.price) : 0,
+                    quantity,
+                    size: variantPayload.size || '',
+                    color: variantPayload.color || '',
+                    image: detailObject.image || '',
+                };
+                newItems = [...items, newItem];
+            }
+            const newTotal = calculateTotalAmount(newItems);
+            setItems(newItems);
+            setTotalAmount(newTotal);
+            trackAddToCartEvent(productId, detailObject.name, detailObject.price, quantity);
+            toast.success('Item added to cart');
+            return { success: true, message: 'Item added to cart' };
+        };
+
+        if (!hasAuthSession()) {
+            return applyLocalAdd();
+        }
+
         try {
             setLoading(true);
             const response = await apiClient.post('/cart/add', {
@@ -307,9 +360,8 @@ export const CartProvider = ({ children }) => {
             });
 
             const respItems = Array.isArray(response.data?.items) ? response.data.items : [];
-            const lineKey = makeLineKey({ _id: productId, size: variantPayload?.size, color: variantPayload?.color });
             const patchedItems = respItems.map((it) => {
-                if (makeLineKey(it) !== lineKey) return it;
+                if (makeLineKey(it) !== targetKey) return it;
                 const next = { ...it };
                 if (detailObject && typeof detailObject.price === 'number') {
                     next.price = detailObject.price;
@@ -336,46 +388,13 @@ export const CartProvider = ({ children }) => {
             toast.success('Item added to cart');
             return { success: true, message: response.data.message };
         } catch (error) {
-            console.error('Failed to add to cart:', error);
-            const existingItem = items.find(item => getComparableId(item) === productId);
-            let newItems;
-            if (existingItem) {
-                newItems = items.map(item =>
-                    getComparableId(item) === productId
-                        ? { ...item, quantity: (item.quantity || 0) + quantity }
-                        : item
-                );
-            } else {
-                const newItem = {
-                    _id: productId,
-                    product: {
-                        _id: productId,
-                        name: detailObject.name || 'Product',
-                        price: detailObject.price ?? 0,
-                        image: detailObject.image || '',
-                        brand: detailObject.brand || '',
-                        sku: detailObject.sku || '',
-                        size: variantPayload.size,
-                        color: variantPayload.color,
-                    },
-                    sku: detailObject.sku || '',
-                    price: detailObject.price ?? 0,
-                    quantity,
-                    size: variantPayload.size || '',
-                    color: variantPayload.color || '',
-                    image: detailObject.image || '',
-                };
-                newItems = [...items, newItem];
+            const { kind, message } = normalizeApiError(error);
+            if (kind === 'network' || kind === 'offline' || kind === 'timeout') {
+                return applyLocalAdd();
             }
-            const newTotal = calculateTotalAmount(newItems);
-            setItems(newItems);
-            setTotalAmount(newTotal);
-
-            // Meta Pixel: Track AddToCart (fallback when server fails)
-            trackAddToCartEvent(productId, detailObject.name, detailObject.price, quantity);
-
-            toast.success('Item added to cart');
-            return { success: true, message: 'Item added to cart' };
+            console.error('Failed to add to cart:', { kind, message });
+            toast.error(message, { toastId: 'cart-add' });
+            return { success: false, message };
         } finally {
             setLoading(false);
         }
@@ -384,6 +403,19 @@ export const CartProvider = ({ children }) => {
     // Update cart item quantity (with localStorage fallback)
     const updateQuantity = async (productId, quantity, variant) => {
         const variantPayload = extractVariantPayload(variant);
+        const targetKey = makeLineKey({ _id: productId, size: variantPayload?.size, color: variantPayload?.color });
+        const hasVariant = Boolean(variantPayload?.size || variantPayload?.color);
+        const matchesLine = (item) => (hasVariant ? makeLineKey(item) === targetKey : getComparableId(item) === productId);
+
+        if (!hasAuthSession()) {
+            const newItems = quantity <= 0
+                ? items.filter((item) => !matchesLine(item))
+                : items.map((item) => (matchesLine(item) ? { ...item, quantity } : item));
+            setItems(newItems);
+            setTotalAmount(calculateTotalAmount(newItems));
+            return { success: true, message: 'Cart updated' };
+        }
+
         try {
             setLoading(true);
             const response = await apiClient.put('/cart/update', {
@@ -400,11 +432,9 @@ export const CartProvider = ({ children }) => {
             // Offline / slow network: keep the optimistic quantity so the cart
             // stays usable; the next successful sync reconciles it.
             if (kind === 'network' || kind === 'offline' || kind === 'timeout') {
-                const newItems = items.map(item =>
-                    getComparableId(item) === productId
-                        ? { ...item, quantity }
-                        : item
-                );
+                const newItems = quantity <= 0
+                    ? items.filter((item) => !matchesLine(item))
+                    : items.map((item) => (matchesLine(item) ? { ...item, quantity } : item));
                 setItems(newItems);
                 setTotalAmount(calculateTotalAmount(newItems));
                 return { success: true, offline: true, message: 'Saved on this device' };
@@ -429,10 +459,19 @@ export const CartProvider = ({ children }) => {
     // Remove item from cart (with localStorage fallback)
     const removeFromCart = async (productId, variant) => {
         const variantPayload = extractVariantPayload(variant);
+        const targetKey = makeLineKey({ _id: productId, size: variantPayload?.size, color: variantPayload?.color });
+        const hasVariant = Object.keys(variantPayload).length > 0;
+        const matchesLine = (item) => (hasVariant ? makeLineKey(item) === targetKey : getComparableId(item) === productId);
+
+        if (!hasAuthSession()) {
+            const newItems = items.filter((item) => !matchesLine(item));
+            setItems(newItems);
+            setTotalAmount(calculateTotalAmount(newItems));
+            return { success: true, message: 'Item removed' };
+        }
+
         try {
             setLoading(true);
-
-            const hasVariant = Object.keys(variantPayload).length > 0;
 
             const shouldUseBodyRemove =
                 !productId ||
@@ -451,7 +490,7 @@ export const CartProvider = ({ children }) => {
             const { kind, message } = normalizeApiError(error);
 
             if (kind === 'network' || kind === 'offline' || kind === 'timeout') {
-                const newItems = items.filter(item => getComparableId(item) !== productId);
+                const newItems = items.filter((item) => !matchesLine(item));
                 setItems(newItems);
                 setTotalAmount(calculateTotalAmount(newItems));
                 return { success: true, offline: true, message: 'Removed on this device' };
@@ -471,6 +510,11 @@ export const CartProvider = ({ children }) => {
     };
 
     const clearCart = async () => {
+        if (!hasAuthSession()) {
+            setItems([]);
+            setTotalAmount(0);
+            return { success: true, message: 'Cart cleared' };
+        }
         try {
             setLoading(true);
             const response = await apiClient.delete('/cart/clear');
@@ -502,21 +546,93 @@ export const CartProvider = ({ children }) => {
         return items.some(item => getComparableId(item) === productId);
     };
 
-    useEffect(() => {
-        setIsHydrated(false);
-        loadCartFromStorage();
-        setIsHydrated(true);
-        const token = localStorage.getItem('token');
-        if (token) {
-            fetchCart();
+    const mergeGuestCartToServer = useCallback(async () => {
+        if (mergingGuestRef.current) return;
+        let guestItems;
+        try {
+            const raw = localStorage.getItem('classyshop_cart_guest');
+            if (!raw) return;
+            const parsed = JSON.parse(raw);
+            guestItems = Array.isArray(parsed?.items) ? parsed.items : [];
+        } catch (_e) {
+            return;
         }
-    }, [user, fetchCart, loadCartFromStorage]);
+        if (guestItems.length === 0) return;
+
+        mergingGuestRef.current = true;
+        const remaining = [];
+        let hadTransientFailure = false;
+        try {
+            for (const item of guestItems) {
+                const pid = String(getComparableId(item) || '').trim();
+                const qty = Math.max(1, Number(item?.quantity ?? 1) || 1);
+                if (!pid) continue;
+                try {
+                    await apiClient.post('/cart/add', {
+                        productId: pid,
+                        quantity: qty,
+                        name: item?.name || item?.product?.name || '',
+                        sku: item?.sku || item?.product?.sku || '',
+                        image: resolveCartOrOrderItemImage(item),
+                        size: item?.size || item?.product?.size || '',
+                        color: item?.color || item?.product?.color || '',
+                    });
+                } catch (err) {
+                    const status = Number(err?.response?.status ?? 0);
+                    // Preserve item on transient/network/5xx errors; drop only if product is permanently invalid (400/404/409).
+                    if (!status || status >= 500 || status === 401) {
+                        hadTransientFailure = true;
+                        remaining.push(item);
+                    }
+                }
+            }
+            if (remaining.length === 0 && !hadTransientFailure) {
+                localStorage.removeItem('classyshop_cart_guest');
+            } else {
+                localStorage.setItem('classyshop_cart_guest', JSON.stringify({
+                    items: remaining,
+                    totalAmount: calculateTotalAmount(remaining),
+                }));
+            }
+        } finally {
+            mergingGuestRef.current = false;
+        }
+    }, [calculateTotalAmount]);
+
+    useEffect(() => {
+        let cancelled = false;
+        const syncOnAuthChange = async () => {
+            setIsHydrated(false);
+            if (!user) {
+                setItems([]);
+                setTotalAmount(0);
+                loadCartFromStorage();
+                setIsHydrated(true);
+                setCartSynced(false);
+                return;
+            }
+            loadCartFromStorage();
+            const token = localStorage.getItem('token');
+            if (token) {
+                await mergeGuestCartToServer();
+                if (!cancelled) {
+                    await fetchCart();
+                }
+            }
+            if (!cancelled) {
+                setIsHydrated(true);
+            }
+        };
+        syncOnAuthChange();
+        return () => { cancelled = true; };
+    }, [user, fetchCart, loadCartFromStorage, mergeGuestCartToServer]);
 
     const value = {
         items,
         totalAmount,
         loading,
         itemCount,
+        isHydrated,
         cartSynced,
         fetchCart,
         addToCart,

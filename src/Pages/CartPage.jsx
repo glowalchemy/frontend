@@ -4,6 +4,7 @@ import { useCart } from '../context/CartContext';
 import { FaShoppingCart, FaTrash, FaPlus, FaMinus, FaArrowLeft } from 'react-icons/fa';
 import { FiShoppingCart as LineCart, FiUser, FiPackage } from 'react-icons/fi';
 import OptimizedImage from '../components/shared/OptimizedImage';
+import { resolveCartOrOrderItemImage } from '../utils/productImage';
 
 const CartPage = () => {
     const {
@@ -140,7 +141,7 @@ const CartPage = () => {
                             <div className="flex gap-3">
                                 <div className="w-20 h-20 rounded-lg bg-glowalchemy-ivory border border-glowalchemy-sand overflow-hidden">
                                     <OptimizedImage
-                                        src={item.image || item.product?.image || item.product?.galleryImages?.[0]}
+                                        src={resolveCartOrOrderItemImage(item)}
                                         alt={item.product?.name || item.name}
                                         className="w-full h-full object-contain"
                                         wrapperClassName="w-full h-full"
@@ -153,7 +154,7 @@ const CartPage = () => {
                                     <div className="text-[13px] font-semibold text-glowalchemy-charcoal line-clamp-2">
                                         {item.product?.name || item.name}
                                     </div>
-                                    <div className="mt-1 text-[15px] font-bold text-glowalchemy-terracotta">₹{(Number(item.price ?? item.product?.price ?? 0) || 0).toFixed(0)}</div>
+                                    <div className="mt-1 text-[15px] font-bold text-glowalchemy-terracotta">₹{(Number(item.price ?? item.product?.price ?? 0) || 0).toFixed(2)}</div>
                                 </div>
 
                                 <button
@@ -201,11 +202,11 @@ const CartPage = () => {
                         </div>
                         <div className="flex justify-between text-[13px] text-glowalchemy-charcoal mt-2">
                             <span>Total Product Price:</span>
-                            <span className="font-bold">₹{subtotal.toFixed(0)}</span>
+                            <span className="font-bold">₹{subtotal.toFixed(2)}</span>
                         </div>
                         <div className="border-t border-glowalchemy-sand mt-3 pt-3 flex justify-between items-center">
                             <span className="text-[14px] font-extrabold text-glowalchemy-charcoal">Order Total:</span>
-                            <span className="text-[14px] font-extrabold text-glowalchemy-terracotta">₹{total.toFixed(0)}</span>
+                            <span className="text-[14px] font-extrabold text-glowalchemy-terracotta">₹{total.toFixed(2)}</span>
                         </div>
                     </div>
                 </div>
@@ -219,7 +220,7 @@ const CartPage = () => {
                                     {/* Product Image */}
                                     <div className="flex-shrink-0 w-full sm:w-24 h-40 sm:h-24 bg-glowalchemy-ivory rounded-md overflow-hidden">
                                         <OptimizedImage
-                                            src={item.image || item.product?.image || item.product?.galleryImages?.[0]}
+                                            src={resolveCartOrOrderItemImage(item)}
                                             alt={item.product?.name || item.name}
                                             className="w-full h-full object-contain"
                                             wrapperClassName="w-full h-full"
@@ -332,7 +333,7 @@ const CartPage = () => {
                 <div className="sm:hidden fixed bottom-0 left-0 right-0 z-sticky bg-glowalchemy-white border-t border-glowalchemy-sand px-4 py-3 pb-[calc(env(safe-area-inset-bottom)+12px)]">
                     <div className="flex items-center justify-between gap-3">
                         <div className="min-w-0">
-                            <div className="text-[16px] font-extrabold text-glowalchemy-terracotta truncate">₹{total.toFixed(0)}</div>
+                            <div className="text-[16px] font-extrabold text-glowalchemy-terracotta truncate">₹{total.toFixed(2)}</div>
                             <div className="text-[12px] text-glowalchemy-warm-gray">Inclusive of all taxes</div>
                         </div>
                         <Link

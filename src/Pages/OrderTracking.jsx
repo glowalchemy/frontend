@@ -5,7 +5,9 @@ import { useAuth } from '../context/AuthContext';
 import { io } from 'socket.io-client';
 import { useLocation } from 'react-router-dom';
 
-const FALLBACK_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+import { FALLBACK_IMAGE_DATA_URI, resolveCartOrOrderItemImage } from '../utils/productImage';
+
+const FALLBACK_IMAGE = FALLBACK_IMAGE_DATA_URI;
 
 const OrderTracking = () => {
     const { user } = useAuth();
@@ -300,40 +302,55 @@ const OrderTracking = () => {
     };
 
     const normalizeOrderDetail = useCallback((raw) => {
-        const createdAtIso = raw?.createdAtIso || raw?.date || new Date().toISOString();
-        const rawStatus = String(raw?.status || 'new').toLowerCase();
+        const createdAtIso = raw?.createdAtIso || raw?.date || raw?.createdAt || new Date().toISOString();
+        const rawStatus = String(raw?.orderStatus || raw?.status || 'new').toLowerCase();
         const status = rawStatus === 'returned' ? 'cancelled' : rawStatus;
 
         const payment = raw?.payment && typeof raw.payment === 'object' ? raw.payment : null;
+        const shipment = raw?.shipment && typeof raw.shipment === 'object' ? raw.shipment : null;
+
+        const items = (Array.isArray(raw?.items) ? raw.items : []).map((it) => ({
+            ...it,
+            id: it?.productId || it?.id || it?._id,
+            image: resolveCartOrOrderItemImage(it),
+            size: String(it?.selectedSize || it?.size || '').trim(),
+            color: String(it?.selectedColor || it?.color || '').trim(),
+        }));
 
         return {
-            id: raw?.id,
+            id: raw?.id || raw?._id,
             orderNumber: raw?.orderNumber || raw?.id,
             createdAt: createdAtIso,
             status,
-            items: Array.isArray(raw?.items) ? raw.items : [],
+            items,
             totalAmount: Number(raw?.total ?? 0),
             paymentMethod: raw?.paymentMethod || payment?.paymentMethod || payment?.provider || 'Online',
             paymentMode: payment?.paymentMode || '',
             payerVpa: payment?.payerVpa || '',
             transactionId: payment?.transactionId || '',
+            paymentStatus: String(payment?.status || ''),
             shippingAddress: {
                 name: raw?.customer?.name || '',
+                phone: raw?.customer?.phone || '',
                 street: raw?.address?.line1 || '',
+                line2: raw?.address?.line2 || '',
                 city: raw?.address?.city || '',
                 state: raw?.address?.state || '',
                 zipCode: raw?.address?.postalCode || '',
                 country: raw?.address?.country || '',
             },
-            trackingNumber: raw?.trackingNumber || null,
-            courierName: raw?.courierName || null,
+            trackingNumber: raw?.trackingNumber || shipment?.awbNumber || null,
+            courierName: raw?.courierName || shipment?.courierName || null,
+            trackingUrl: raw?.trackingUrl || shipment?.trackingUrl || null,
+            shipmentStatus: String(shipment?.status || ''),
+            estimatedDelivery: shipment?.estimatedDelivery || null,
             statusHistory: buildStatusHistory(createdAtIso, status),
         };
     }, [buildStatusHistory]);
 
     const formatCurrency = (value) => {
         const n = Number(value ?? 0) || 0;
-        return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(n);
+        return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
     };
 
     const openOrder = useCallback(async (orderSummary) => {
@@ -680,6 +697,8 @@ const OrderTracking = () => {
                                                     </h4>
                                                     <p className="text-sm text-text-600 dark:text-text-400">
                                                         Quantity: {product.quantity}
+                                                        {product.size ? ` · Size: ${product.size}` : ''}
+                                                        {product.color ? ` · Color: ${product.color}` : ''}
                                                     </p>
                                                     {selectedOrder.status === 'delivered' ? (
                                                         <button
@@ -758,13 +777,19 @@ const OrderTracking = () => {
                                             <div className="text-xs text-text-600 dark:text-text-400 break-all">Txn: {selectedOrder.transactionId}</div>
                                         ) : null}
                                         <div className="text-sm text-text-600 dark:text-text-400">
-                                            Payment processed successfully
+                                            {String(selectedOrder.paymentMethod || '').toLowerCase() === 'cod'
+                                                ? 'Cash on Delivery — pay when your order arrives'
+                                                : selectedOrder.paymentStatus === 'completed'
+                                                    ? 'Payment completed'
+                                                    : selectedOrder.paymentStatus
+                                                        ? `Payment status: ${selectedOrder.paymentStatus}`
+                                                        : 'Payment pending'}
                                         </div>
                                     </div>
                                 </div>
 
                                 {/* Tracking Info */}
-                                {(selectedOrder.trackingNumber || shipmentTimeline?.shipment?.awbNumber) && (
+                                {(selectedOrder.trackingNumber || shipmentTimeline?.shipment?.awbNumber || selectedOrder.trackingUrl || shipmentTimeline?.shipment?.trackingUrl) ? (
                                     <div className="bg-white dark:bg-surface-800 rounded-xl shadow-sm border border-border-200 dark:border-border-700 p-6">
                                         <h3 className="text-lg font-semibold text-text-900 dark:text-text-100 mb-4">
                                             Tracking Information
@@ -782,9 +807,9 @@ const OrderTracking = () => {
                                                     {shipmentTimeline?.shipment?.courierName || selectedOrder.courierName}
                                                 </p>
                                             </div>
-                                            {(shipmentTimeline?.shipment?.trackingUrl) && (
+                                            {(shipmentTimeline?.shipment?.trackingUrl || selectedOrder.trackingUrl) && (
                                                 <a
-                                                    href={shipmentTimeline.shipment.trackingUrl}
+                                                    href={shipmentTimeline?.shipment?.trackingUrl || selectedOrder.trackingUrl}
                                                     target="_blank"
                                                     rel="noreferrer"
                                                     className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-primary-600 hover:bg-primary-700 text-white text-sm font-medium transition-colors"
@@ -792,7 +817,28 @@ const OrderTracking = () => {
                                                     Track Package
                                                 </a>
                                             )}
+                                            {(shipmentTimeline?.shipment?.estimatedDelivery || selectedOrder.estimatedDelivery) ? (
+                                                <p className="text-sm text-text-600 dark:text-text-400">
+                                                    Estimated delivery: {new Date(shipmentTimeline?.shipment?.estimatedDelivery || selectedOrder.estimatedDelivery).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
+                                                </p>
+                                            ) : null}
+                                            {shipmentTimeline?.shipment?.updatedAt ? (
+                                                <p className="text-xs text-text-400 dark:text-text-500">
+                                                    Last tracking update: {new Date(shipmentTimeline.shipment.updatedAt).toLocaleString('en-IN')}
+                                                </p>
+                                            ) : null}
                                         </div>
+                                    </div>
+                                ) : (
+                                    <div className="bg-white dark:bg-surface-800 rounded-xl shadow-sm border border-border-200 dark:border-border-700 p-6">
+                                        <h3 className="text-lg font-semibold text-text-900 dark:text-text-100 mb-2">
+                                            Shipment
+                                        </h3>
+                                        <p className="text-sm text-text-600 dark:text-text-400">
+                                            {['delivered', 'cancelled'].includes(selectedOrder.status)
+                                                ? 'No shipment was created for this order.'
+                                                : 'Shipment not created yet — courier details will appear here once your order ships.'}
+                                        </p>
                                     </div>
                                 )}
 

@@ -5,8 +5,14 @@ import { useContentSettings } from '../../context/ContentSettingsContext';
 import ImageWithFallback from '../../components/shared/ImageWithFallback';
 import { getBrandDisplayName } from '../../config/brand';
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/i;
 const PHONE_RE = /^\+?[\d\s-]{10,15}$/;
+
+const safeRedirectPath = (raw) => {
+    const s = String(raw || '').trim();
+    if (!s || !s.startsWith('/') || s.startsWith('//') || s.startsWith('/\\')) return '/';
+    return s;
+};
 
 const LoginPage = () => {
     const { settings } = useContentSettings();
@@ -69,7 +75,7 @@ const LoginPage = () => {
             const result = await login({ identifier: formData.identifier.trim(), password: formData.password });
 
             if (result.success) {
-                const redirectTo = searchParams.get('redirect') || '/';
+                const redirectTo = safeRedirectPath(searchParams.get('redirect'));
                 navigate(redirectTo);
             } else {
                 setError(result.error || "We couldn't sign you in with those details. Please try again.");
@@ -110,7 +116,10 @@ const LoginPage = () => {
                         </h2>
                         <p className="mt-2 text-sm text-glowalchemy-warm-gray">
                             New here?{' '}
-                            <Link to="/register" className="font-semibold text-glowalchemy-terracotta hover:text-glowalchemy-charcoal transition-colors">
+                            <Link
+                                to={searchParams.get('redirect') ? `/register?redirect=${encodeURIComponent(safeRedirectPath(searchParams.get('redirect')))}` : '/register'}
+                                className="font-semibold text-glowalchemy-terracotta hover:text-glowalchemy-charcoal transition-colors"
+                            >
                                 Create account
                             </Link>
                         </p>

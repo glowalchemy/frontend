@@ -9,7 +9,9 @@ import { useNotifications } from '../context/NotificationContext';
 import { apiClient } from '../api/client';
 import EmptyState from '../components/shared/EmptyState';
 
-const FALLBACK_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+import { FALLBACK_IMAGE_DATA_URI, resolveCartOrOrderItemImage } from '../utils/productImage';
+
+const FALLBACK_IMAGE = FALLBACK_IMAGE_DATA_URI;
 
 const FILTERS = [
     { key: 'all', label: 'All' },
@@ -44,6 +46,7 @@ const Orders = () => {
     const [error, setError] = useState('');
     const [orders, setOrders] = useState([]);
     const [cancellingId, setCancellingId] = useState('');
+    const [expandedId, setExpandedId] = useState('');
     const [dateFilter, setDateFilter] = useState('all'); // all, today, week, month
 
     const showOrderHistory = Boolean(settings?.showOrderHistory);
@@ -140,13 +143,29 @@ const Orders = () => {
             if (status === 'paid_but_shipment_failed') {
                 status = 'processing'; // Show user-friendly status
             }
+            const shipment = o?.shipment && typeof o.shipment === 'object' ? o.shipment : null;
             return {
                 id: String(o?.id || ''),
                 orderNumber: String(o?.orderNumber || ''),
                 status,
                 createdAtIso: String(o?.createdAtIso || o?.date || ''),
                 total: Number(o?.total ?? 0) || 0,
+                subtotal: Number(o?.subtotal ?? 0) || 0,
+                tax: Number(o?.tax ?? 0) || 0,
                 items,
+                paymentMethod: String(o?.paymentMethod || o?.payment?.paymentMethod || o?.payment?.provider || ''),
+                paymentStatus: String(o?.payment?.status || ''),
+                customerName: String(o?.customer || ''),
+                customerPhone: String(o?.customerPhone || ''),
+                address: o?.address && typeof o.address === 'object' ? o.address : null,
+                shipment: shipment ? {
+                    awbNumber: String(shipment.awbNumber || ''),
+                    courierName: String(shipment.courierName || ''),
+                    trackingUrl: String(shipment.trackingUrl || ''),
+                    status: String(shipment.status || ''),
+                    estimatedDelivery: shipment.estimatedDelivery || null,
+                    updatedAt: shipment.updatedAt || null,
+                } : null,
             };
         });
 
@@ -182,7 +201,7 @@ const Orders = () => {
 
     const formatCurrency = (value) => {
         const n = Number(value ?? 0) || 0;
-        return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
+        return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
     };
 
     const formatDate = (iso) => {
@@ -191,6 +210,41 @@ const Orders = () => {
         if (Number.isNaN(d.getTime())) return '';
         return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
     };
+
+    const formatDateTime = (iso) => {
+        if (!iso) return '';
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return '';
+        return d.toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+    };
+
+    const paymentLabel = (order) => {
+        const method = String(order?.paymentMethod || '').toLowerCase();
+        if (method === 'cod') return 'Cash on Delivery';
+        if (method === 'direct_upi') return 'Direct UPI';
+        if (method === 'phonepe') return 'PhonePe';
+        return order?.paymentMethod ? String(order.paymentMethod).toUpperCase() : 'Online';
+    };
+
+    const paymentStatusLabel = (order) => {
+        const method = String(order?.paymentMethod || '').toLowerCase();
+        if (method === 'cod') return 'Pay on delivery';
+        const s = String(order?.paymentStatus || '').toLowerCase();
+        if (s === 'completed' || s === 'paid' || s === 'success') return 'Paid';
+        if (s === 'failed') return 'Payment failed';
+        if (s) return s.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+        return 'Payment pending';
+    };
+
+    const shipmentStatusLabel = (status) => {
+        const s = String(status || '').trim();
+        if (!s) return '';
+        return s.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+    };
+
+    const hasShipment = (order) => Boolean(
+        order?.shipment?.awbNumber || order?.shipment?.trackingUrl || order?.shipment?.courierName
+    );
 
     const openTracking = (id) => {
         navigate(`/order-tracking?id=${encodeURIComponent(id)}`);
@@ -334,7 +388,7 @@ const Orders = () => {
                                     {/* Items */}
                                     <div className="px-4 sm:px-5 py-4 space-y-3.5">
                                         {order.items.slice(0, 3).map((it, idx) => {
-                                            const img = String(it?.selectedImage || '').trim() || FALLBACK_IMAGE;
+                                            const img = resolveCartOrOrderItemImage(it) || FALLBACK_IMAGE;
                                             const name = String(it?.name || 'Product');
                                             const size = String(it?.selectedSize || '').trim();
                                             const color = String(it?.selectedColor || '').trim();
@@ -349,7 +403,7 @@ const Orders = () => {
                                                             alt={name}
                                                             className="h-full w-full object-cover"
                                                             loading="lazy"
-                                                            onError={(e) => { e.currentTarget.src = FALLBACK_IMAGE; }}
+                                                            onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = FALLBACK_IMAGE; }}
                                                         />
                                                     </div>
                                                     <div className="flex-1 min-w-0">
@@ -385,6 +439,75 @@ const Orders = () => {
                                         ) : null}
                                     </div>
 
+                                    {/* Expandable order details: payment, address, shipment */}
+                                    {expandedId === order.id ? (
+                                        <div className="px-4 sm:px-5 py-4 border-t border-glowalchemy-sand space-y-4">
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                                <div>
+                                                    <p className="text-[11px] uppercase tracking-wide text-glowalchemy-warm-gray font-medium mb-1">Payment</p>
+                                                    <p className="text-sm font-medium text-glowalchemy-charcoal">{paymentLabel(order)}</p>
+                                                    <p className="text-xs text-glowalchemy-warm-gray mt-0.5">{paymentStatusLabel(order)}</p>
+                                                </div>
+                                                <div>
+                                                    <p className="text-[11px] uppercase tracking-wide text-glowalchemy-warm-gray font-medium mb-1">Delivery Address</p>
+                                                    {order.address ? (
+                                                        <div className="text-sm text-glowalchemy-charcoal leading-5">
+                                                            {(order.customerName || order.customerPhone) ? (
+                                                                <div className="font-medium">
+                                                                    {order.customerName}{order.customerPhone ? ` · ${order.customerPhone}` : ''}
+                                                                </div>
+                                                            ) : null}
+                                                            <div>{[order.address.line1, order.address.line2].filter(Boolean).join(', ')}</div>
+                                                            <div>
+                                                                {[order.address.city, order.address.state].filter(Boolean).join(', ')}
+                                                                {order.address.postalCode ? ` - ${order.address.postalCode}` : ''}
+                                                            </div>
+                                                        </div>
+                                                    ) : (
+                                                        <p className="text-sm text-glowalchemy-warm-gray">Address not available</p>
+                                                    )}
+                                                </div>
+                                            </div>
+
+                                            <div>
+                                                <p className="text-[11px] uppercase tracking-wide text-glowalchemy-warm-gray font-medium mb-1">Shipment</p>
+                                                {hasShipment(order) ? (
+                                                    <div className="text-sm text-glowalchemy-charcoal space-y-1">
+                                                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                                                            {order.shipment.courierName ? <span>Courier: <span className="font-medium">{order.shipment.courierName}</span></span> : null}
+                                                            {order.shipment.awbNumber ? <span>AWB: <span className="font-mono font-medium">{order.shipment.awbNumber}</span></span> : null}
+                                                            {order.shipment.status ? <span className="text-glowalchemy-warm-gray">· {shipmentStatusLabel(order.shipment.status)}</span> : null}
+                                                        </div>
+                                                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-glowalchemy-warm-gray">
+                                                            {order.shipment.estimatedDelivery ? (
+                                                                <span>Est. delivery: {formatDate(order.shipment.estimatedDelivery)}</span>
+                                                            ) : null}
+                                                            {order.shipment.updatedAt ? (
+                                                                <span>Last update: {formatDateTime(order.shipment.updatedAt)}</span>
+                                                            ) : null}
+                                                            {order.shipment.trackingUrl ? (
+                                                                <a
+                                                                    href={order.shipment.trackingUrl}
+                                                                    target="_blank"
+                                                                    rel="noreferrer"
+                                                                    className="text-action-primary hover:underline font-medium"
+                                                                >
+                                                                    Track on courier site
+                                                                </a>
+                                                            ) : null}
+                                                        </div>
+                                                    </div>
+                                                ) : (
+                                                    <p className="text-sm text-glowalchemy-warm-gray">
+                                                        {['delivered', 'cancelled'].includes(order.status)
+                                                            ? 'No shipment was created for this order.'
+                                                            : 'Shipment not created yet — tracking details will appear here once your order ships.'}
+                                                    </p>
+                                                )}
+                                            </div>
+                                        </div>
+                                    ) : null}
+
                                     {/* Card footer */}
                                     <div className="px-4 sm:px-5 py-3.5 bg-glowalchemy-ivory/60 border-t border-glowalchemy-sand flex items-center justify-between gap-3">
                                         <div className="min-w-0">
@@ -396,6 +519,14 @@ const Orders = () => {
                                             </p>
                                         </div>
                                         <div className="flex items-center gap-2 flex-shrink-0">
+                                            <button
+                                                type="button"
+                                                onClick={() => setExpandedId((prev) => (prev === order.id ? '' : order.id))}
+                                                aria-expanded={expandedId === order.id}
+                                                className="px-3.5 py-2 rounded-lg border border-glowalchemy-sand text-glowalchemy-charcoal text-sm font-medium hover:bg-glowalchemy-ivory transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-action-accent"
+                                            >
+                                                {expandedId === order.id ? 'Hide details' : 'Details'}
+                                            </button>
                                             {canCancel(order.status) ? (
                                                 <button
                                                     type="button"

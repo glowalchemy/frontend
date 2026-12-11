@@ -6,6 +6,7 @@ import { useCart } from '../context/CartContext';
 import EmptyState from '../components/shared/EmptyState';
 import OptimizedImage from '../components/shared/OptimizedImage';
 import { productUrl } from '../utils/productUrl';
+import { resolveProductPrimaryImage } from '../utils/productImage';
 import { toast } from 'react-toastify';
 
 const WishlistPage = () => {
@@ -16,9 +17,17 @@ const WishlistPage = () => {
         fetchWishlist();
     }, [fetchWishlist]);
 
-    const handleAddToCart = async (productId) => {
+    const handleAddToCart = async (productOrId) => {
+        const productObj = productOrId && typeof productOrId === 'object' ? productOrId : null;
+        const productId = productObj ? (productObj._id || productObj.id) : productOrId;
         try {
-            const result = await addToCart(productId, 1);
+            const meta = productObj ? {
+                name: productObj.name,
+                price: productObj.price,
+                sku: productObj.sku,
+                image: resolveProductPrimaryImage(productObj),
+            } : undefined;
+            const result = await addToCart(productId, 1, meta);
             if (result.success) {
                 toast.success('Added to cart from wishlist!');
             } else {
@@ -142,7 +151,7 @@ const WishlistPage = () => {
                                         {/* Action Buttons */}
                                         <div className="flex gap-2">
                                             <button
-                                                onClick={() => handleAddToCart(productId)}
+                                                onClick={() => handleAddToCart(product || productId)}
                                                 className="flex-1 bg-glowalchemy-terracotta text-white py-2 px-4 rounded-xl hover:bg-glowalchemy-charcoal transition-colors flex items-center justify-center gap-2 font-medium"
                                             >
                                                 <FiShoppingCart className="h-4 w-4" />

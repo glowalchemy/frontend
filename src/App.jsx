@@ -559,7 +559,14 @@ function App() {
                                                         <Route path="/contact" element={<ContactUs />} />
                                                         <Route path="/about" element={<AboutUs />} />
                                                         <Route path="/help-center" element={<HelpCenter />} />
-                                                        <Route path="/order-tracking" element={<OrderTracking />} />
+                                                        <Route
+                                                            path="/order-tracking"
+                                                            element={
+                                                                <ProtectedRoute>
+                                                                    <OrderTracking />
+                                                                </ProtectedRoute>
+                                                            }
+                                                        />
 
                                                         {/* Auth Routes */}
                                                         <Route

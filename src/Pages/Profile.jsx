@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { apiClient } from '../api/client';
 import { useContentSettings } from '../context/ContentSettingsContext';
@@ -241,12 +242,16 @@ const Profile = () => {
         {showOrderHistory || showWishlistCount ? (
           <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-4">
             {showOrderHistory ? (
-              <div className="bg-white border border-glowalchemy-sand rounded-xl p-4 shadow-sm">
+              <Link
+                to="/orders"
+                className="bg-white border border-glowalchemy-sand rounded-xl p-4 shadow-sm hover:border-glowalchemy-terracotta transition-colors block"
+              >
                 <p className="text-sm text-glowalchemy-warm-gray">Order History</p>
                 <p className="text-base font-semibold text-glowalchemy-charcoal">
                   {loadingOrders ? 'Loading...' : `${orderCount} orders`}
                 </p>
-              </div>
+                <p className="text-xs text-action-primary mt-1 font-medium">View my orders →</p>
+              </Link>
             ) : null}
             {showWishlistCount ? (
               <div className="bg-white border border-glowalchemy-sand rounded-xl p-4 shadow-sm">

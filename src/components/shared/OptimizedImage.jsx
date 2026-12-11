@@ -175,7 +175,7 @@ const OptimizedImage = ({
         <div className="absolute inset-0 bg-glowalchemy-sand/40 animate-pulse" aria-hidden="true" />
       )}
 
-      <picture>
+      <picture className="block w-full h-full">
         {hasSrcset && avifSrcset && (
           <source type="image/avif" srcSet={avifSrcset} sizes={sizes} />
         )}

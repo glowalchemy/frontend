@@ -5,7 +5,9 @@ import { apiClient } from '../api/client';
 import { useCart } from '../context/CartContext';
 import { trackPurchase } from '../utils/metaPixelSdk';
 
-const FALLBACK_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+import { FALLBACK_IMAGE_DATA_URI, resolveCartOrOrderItemImage } from '../utils/productImage';
+
+const FALLBACK_IMAGE = FALLBACK_IMAGE_DATA_URI;
 
 // Helper to build Purchase tracking payload from order data
 const buildPurchasePayload = (order, fallbackData = {}) => ({
@@ -95,7 +97,7 @@ const SummaryPage = () => {
                             setFetchedOrder(orderFromResponse);
                             
                             // Meta Pixel: Track Purchase event (fired only once due to deduplication)
-                            trackPurchase(buildPurchasePayload(orderFromResponse, { orderId: verifyResp.data?.orderId || paymentId, total: data.total }));
+                            trackPurchase(buildPurchasePayload(orderFromResponse, { orderId: verifyResp.data?.orderId || paymentId, total: orderFromResponse.total ?? orderFromResponse.totalAmount ?? 0 }));
                         }
                         
                         // Store created order info to display in UI
@@ -161,7 +163,6 @@ const SummaryPage = () => {
         }
         
         const money = (v) => Math.round((Number(v ?? 0) || 0) * 100) / 100;
-        const rupees = (v) => Math.round(Number(v ?? 0) || 0);
 
         const calculatedSubtotal = money(subtotal ?? items.reduce((sum, it) => {
             const qty = Number(it?.quantity ?? 0) || 0;
@@ -172,7 +173,7 @@ const SummaryPage = () => {
         const calculatedShipping = money(shipping ?? 0);
         const calculatedTax = money(tax ?? 0);
         const calculatedCodCharge = money(codCharge ?? 0);
-        const calculatedTotal = rupees(total ?? (calculatedSubtotal + calculatedShipping + calculatedTax + calculatedCodCharge));
+        const calculatedTotal = money(total ?? (calculatedSubtotal + calculatedShipping + calculatedTax + calculatedCodCharge));
 
         return {
             orderId: String(state.orderId ?? state.id ?? '') || '',
@@ -188,6 +189,11 @@ const SummaryPage = () => {
             paymentMethod: String(paymentMethod ?? '') || '',
         };
     }, [location]);
+
+    // Mongo ObjectId of the placed order — used for the "View Order" deep link.
+    // createdOrder.orderId may be a payment id, so it is intentionally excluded.
+    const trackOrderId = String(data.orderId || fetchedOrder?._id || fetchedOrder?.id || '').trim();
+    const viewOrderPath = trackOrderId ? `/order-tracking?id=${encodeURIComponent(trackOrderId)}` : '/orders';
 
     useEffect(() => {
         const pm = String(data.paymentMethod || '').toLowerCase();
@@ -301,17 +307,27 @@ const SummaryPage = () => {
                     <div className="lg:col-span-2 min-w-0 space-y-3">
                         <div className="bg-white rounded-lg border border-brand-line p-4">
                             {paymentStatus === 'completed' ? (
-                                <>
-                                    <div className="text-sm font-semibold text-brand-ink">Order placed</div>
-                                    {(createdOrder?.orderNumber || fetchedOrder?.orderNumber || data.orderNumber) ? (
-                                        <div className="text-xs text-brand-muted mt-1">Order #: <span className="font-mono">{createdOrder?.orderNumber || fetchedOrder?.orderNumber || data.orderNumber}</span></div>
-                                    ) : (createdOrder?.orderId || fetchedOrder?._id || data.orderId) ? (
-                                        <div className="text-xs text-brand-muted mt-1">Order ID: <span className="font-mono">{createdOrder?.orderId || fetchedOrder?._id || data.orderId}</span></div>
-                                    ) : null}
-                                    {(fetchedOrder?.paymentMethod || data.paymentMethod) ? (
-                                        <div className="text-xs text-brand-muted mt-1">Payment: {(fetchedOrder?.paymentMethod || data.paymentMethod).toUpperCase()}</div>
-                                    ) : null}
-                                </>
+                                <div className="flex items-start gap-3">
+                                    <div className="mt-0.5 h-9 w-9 rounded-full bg-status-success/15 text-status-success flex items-center justify-center flex-shrink-0">
+                                        <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                                        </svg>
+                                    </div>
+                                    <div className="min-w-0">
+                                        <div className="text-sm font-semibold text-brand-ink">Order placed successfully</div>
+                                        <div className="text-xs text-brand-muted mt-1">
+                                            {paymentMessage || 'Your order has been confirmed.'}
+                                        </div>
+                                        {(createdOrder?.orderNumber || fetchedOrder?.orderNumber || data.orderNumber) ? (
+                                            <div className="text-xs text-brand-muted mt-1">Order #: <span className="font-mono font-semibold text-brand-ink">{createdOrder?.orderNumber || fetchedOrder?.orderNumber || data.orderNumber}</span></div>
+                                        ) : (createdOrder?.orderId || fetchedOrder?._id || data.orderId) ? (
+                                            <div className="text-xs text-brand-muted mt-1">Order ID: <span className="font-mono font-semibold text-brand-ink">{createdOrder?.orderId || fetchedOrder?._id || data.orderId}</span></div>
+                                        ) : null}
+                                        {(fetchedOrder?.paymentMethod || data.paymentMethod) ? (
+                                            <div className="text-xs text-brand-muted mt-1">Payment: {(fetchedOrder?.paymentMethod || data.paymentMethod).toUpperCase()}</div>
+                                        ) : null}
+                                    </div>
+                                </div>
                             ) : (
                                 <>
                                     <div className="text-sm font-semibold text-brand-ink">Payment not completed</div>
@@ -360,7 +376,7 @@ const SummaryPage = () => {
                                 {(fetchedOrder?.items || data.items).map((item, idx) => {
                                     const pid = item?.product?._id || item?.productId || item?._id || item?.product || idx;
                                     const name = item?.product?.name || item?.name || '';
-                                    const image = item?.image || item?.selectedImage || item?.product?.image || item?.product?.galleryImages?.[0] || FALLBACK_IMAGE;
+                                    const image = resolveCartOrOrderItemImage(item) || FALLBACK_IMAGE;
                                     const qty = Number(item?.quantity ?? 0) || 0;
                                     const price = Number(item?.price ?? item?.product?.price ?? 0) || 0;
                                     return (
@@ -369,7 +385,7 @@ const SummaryPage = () => {
                                                 src={image}
                                                 alt={name}
                                                 className="w-14 h-14 rounded-md border border-brand-line object-contain bg-white"
-                                                onError={(e) => { e.currentTarget.src = FALLBACK_IMAGE; }}
+                                                onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = FALLBACK_IMAGE; }}
                                             />
                                             <div className="min-w-0 flex-1">
                                                 <div className="text-[13px] font-semibold text-brand-ink truncate">{name}</div>
@@ -382,7 +398,7 @@ const SummaryPage = () => {
                                                 ) : null}
                                                 <div className="text-[12px] text-brand-muted mt-0.5">Qty: {qty}</div>
                                             </div>
-                                            <div className="text-[13px] font-semibold text-brand-ink">₹{(price * qty).toFixed(0)}</div>
+                                            <div className="text-[13px] font-semibold text-brand-ink">₹{(price * qty).toFixed(2)}</div>
                                         </div>
                                     );
                                 })}
@@ -392,10 +408,10 @@ const SummaryPage = () => {
                         <div className="flex gap-3">
                             {paymentStatus === 'completed' ? (
                                 <Link
-                                    to="/orders"
-                                    className="flex-1 h-11 inline-flex items-center justify-center rounded-lg border border-brand-line bg-white text-brand-ink text-sm font-semibold"
+                                    to={viewOrderPath}
+                                    className="flex-1 h-11 inline-flex items-center justify-center rounded-lg bg-[var(--color-primary)] text-white text-sm font-semibold"
                                 >
-                                    View Orders
+                                    View Order
                                 </Link>
                             ) : (
                                 <Link
@@ -407,7 +423,7 @@ const SummaryPage = () => {
                             )}
                             <Link
                                 to="/"
-                                className="flex-1 h-11 inline-flex items-center justify-center rounded-lg bg-[var(--color-primary)] text-white text-sm font-semibold"
+                                className="flex-1 h-11 inline-flex items-center justify-center rounded-lg border border-brand-line bg-white text-brand-ink text-sm font-semibold"
                             >
                                 Continue Shopping
                             </Link>
@@ -418,13 +434,13 @@ const SummaryPage = () => {
                         <div className="bg-white rounded-lg border border-brand-line p-4 lg:sticky lg:top-4">
                             <div className="text-sm font-semibold text-brand-ink mb-3">Price Details</div>
                             <div className="space-y-2 text-[13px]">
-                                <div className="flex justify-between text-brand-muted"><span>Subtotal</span><span className="font-semibold">₹{Number((fetchedOrder?.subtotal || data.subtotal) || 0).toFixed(0)}</span></div>
-                                <div className="flex justify-between text-brand-muted"><span>Tax</span><span className="font-semibold">₹{Number((fetchedOrder?.tax || data.tax) || 0).toFixed(0)}</span></div>
-                                <div className="flex justify-between text-brand-muted"><span>Shipping</span><span className="font-semibold">{Number((fetchedOrder?.shipping || data.shipping) || 0) === 0 ? 'FREE' : `₹${Number((fetchedOrder?.shipping || data.shipping) || 0).toFixed(0)}`}</span></div>
-                                {Number((fetchedOrder?.codCharge || data.codCharge) || 0) > 0 ? (
-                                    <div className="flex justify-between text-brand-muted"><span>COD charge</span><span className="font-semibold">₹{Number((fetchedOrder?.codCharge || data.codCharge) || 0).toFixed(0)}</span></div>
+                                <div className="flex justify-between text-brand-muted"><span>Subtotal</span><span className="font-semibold">₹{Number((fetchedOrder?.subtotal ?? data.subtotal) || 0).toFixed(2)}</span></div>
+                                <div className="flex justify-between text-brand-muted"><span>GST / Tax</span><span className="font-semibold">₹{Number((fetchedOrder?.tax ?? data.tax) || 0).toFixed(2)}</span></div>
+                                <div className="flex justify-between text-brand-muted"><span>Shipping</span><span className="font-semibold">{Number((fetchedOrder?.shipping ?? data.shipping) || 0) === 0 ? 'FREE' : `₹${Number((fetchedOrder?.shipping ?? data.shipping) || 0).toFixed(2)}`}</span></div>
+                                {((fetchedOrder?.paymentMethod || data.paymentMethod) === 'cod' || Number((fetchedOrder?.codCharge ?? data.codCharge) || 0) > 0) ? (
+                                    <div className="flex justify-between text-brand-muted"><span>COD Fee</span><span className="font-semibold">₹{Number((fetchedOrder?.codCharge ?? data.codCharge) || 0).toFixed(2)}</span></div>
                                 ) : null}
-                                <div className="border-t pt-2 flex justify-between text-brand-ink"><span className="font-semibold">Total</span><span className="font-extrabold">₹{Number((fetchedOrder?.total || data.total) || 0).toFixed(0)}</span></div>
+                                <div className="border-t pt-2 flex justify-between text-brand-ink"><span className="font-semibold">Total</span><span className="font-extrabold">₹{Number((fetchedOrder?.total ?? data.total) || 0).toFixed(2)}</span></div>
                             </div>
                         </div>
                     </div>

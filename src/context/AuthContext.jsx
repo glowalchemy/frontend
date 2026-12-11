@@ -94,6 +94,23 @@ export const AuthProvider = ({ children }) => {
         };
     }, []);
 
+    const extractAuthError = (error, fallback) => {
+        const data = error?.response?.data;
+        if (Array.isArray(data?.errors) && data.errors.length > 0) {
+            return String(data.errors[0]);
+        }
+        if (typeof data?.message === 'string' && data.message.trim()) {
+            return data.message;
+        }
+        if (data?.error && typeof data.error === 'object' && typeof data.error.message === 'string') {
+            return data.error.message;
+        }
+        if (typeof data?.error === 'string' && data.error.trim()) {
+            return data.error;
+        }
+        return fallback;
+    };
+
     const login = async ({ identifier, password }) => {
         try {
             const response = await apiClient.post('/auth/login', { identifier, password });
@@ -110,7 +127,7 @@ export const AuthProvider = ({ children }) => {
         } catch (error) {
             return {
                 success: false,
-                error: error.response?.data?.message || 'Login failed'
+                error: extractAuthError(error, 'Login failed')
             };
         }
     };
@@ -131,7 +148,7 @@ export const AuthProvider = ({ children }) => {
         } catch (error) {
             return {
                 success: false,
-                error: error.response?.data?.message || 'Registration failed'
+                error: extractAuthError(error, 'Registration failed')
             };
         }
     };
